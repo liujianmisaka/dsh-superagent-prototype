@@ -1,0 +1,9 @@
+# The telemetry SDK in Harness rc.4 requires an API below 1.10.
+overrides:
+  '@opentelemetry/api': 1.9.0
+
+allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': true
+  koffi: true
+  node-pty: true
+  protobufjs: false

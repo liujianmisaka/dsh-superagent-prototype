@@ -80,7 +80,7 @@ def processes(profile):
 
 def state(url):
     """Fetch health and setup status from the management API, or return None if unreachable."""
-    request = urllib.request.Request(url.rstrip('/') + '/orchestrator/api/state',
+    request = urllib.request.Request(url.rstrip('/') + '/orchestrator/api/status',
                                      headers={'x-orchestrator-request': '1'})
     try:
         with urllib.request.urlopen(request, timeout=2) as response:
@@ -162,7 +162,8 @@ def start(args):
     if len(pids) > 1:
         raise RuntimeError('Multiple dsh-superagent processes found; refusing to start another.')
     if not pids:
-        dsh = shutil.which('dsh')
+        local = ROOT / 'node_modules' / '.bin' / 'dsh'
+        dsh = str(local) if local.is_file() else shutil.which('dsh')
         if not dsh or not shutil.which('tmux'):
             raise RuntimeError('Both dsh and tmux must be on PATH.')
         exists = subprocess.run(['tmux', 'has-session', '-t', '=' + session],

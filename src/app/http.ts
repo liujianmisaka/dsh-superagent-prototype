@@ -7,7 +7,7 @@ import { IssueConflict, type LocalIssues } from './issues.ts'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { PromptConflict, SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, builtInParts, defaultPrompts, savePrompts, type Prompts }
   from './prompts.ts'
 import { policyVersion } from '../policy.ts'
@@ -109,7 +109,7 @@ function setupView(runtime: HttpHost) {
     accounts: resolved ? { repository: resolved.repository, agent: resolved.github?.login ?? 'local', feishu: resolved.feishu ? { appId: resolved.feishu.appId, brand: resolved.feishu.brand, botId: resolved.feishu.botId, name: resolved.feishu.name } : null } : null,
   }
 }
-/** Build the `/orchestrator/api/state` response consumed by the management panel and `scripts/dsh-superagent status` (`docs/006-deployment.md`). */
+/** Build the `/orchestrator/api/state` response consumed by the authenticated management panel (`docs/006-deployment.md`). */
 export function stateView(runtime: HttpHost) {
   const settings = runtime.store.settings()
   return { ...runtime.project ? { projects: runtime.project.manager.view(runtime.project.id) } : {}, setup: setupView(runtime), load: { ...executorLoad(runtime.store, runtime.executor.activeCount()),
@@ -251,24 +251,36 @@ function match(table: Routes, method: string, segments: string[]) {
   }
   return undefined
 }
+const STATUS_PATH = '/orchestrator/api/status'
+
+/** Local service probes have no browser cookie. Keep paths, diagnostics and session IDs in the authenticated panel. */
+function serviceStatus(runtime: HttpHost) {
+  const problem = (value?: SetupProblem) => value ? { code: value.code, place: value.place, detail: value.code } : null
+  const health = Object.fromEntries(Object.entries(runtime.health).map(([name, value]) => [name, { state: value.state }]))
+  return { health, setup: { problem: problem(runtime.setupProblem), feishuProblem: problem(runtime.feishuProblem) } }
+}
+
 export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
   if (ctx.webServer.host !== '127.0.0.1') throw new Error('Orchestrator management requires a loopback Web server')
   const table = routes(runtime)
   const disposers = [
-    ctx.webServer.register({ kind: 'prefix', path: '/orchestrator', handler: async (req, res) => {
-      const url = new URL(req.url ?? '/', 'http://localhost')
-      if (!url.pathname.startsWith('/orchestrator/api/')) { res.writeHead(404); res.end(); return }
-      if (!sameOrigin(req, ctx.webServer.port)) { json(res, 403, { error: 'Same-origin management request required' }); return }
-      try {
-        await runtime.ready
-        const project = req.headers['x-orchestrator-project']
-        const selected = typeof project === 'string' ? runtime.project?.manager.runtime(project) : undefined
-        if (project !== undefined && !selected) throw new RouteError(404, 'Unknown project')
-        const route = match(selected ? routes(selected.httpHost()) : table, req.method ?? 'GET', url.pathname.slice('/orchestrator/api/'.length).split('/'))
-        if (!route) throw new RouteError(404, 'Unknown operation')
-        const query = Object.fromEntries(url.searchParams)
-        json(res, 200, await route.run({ params: route.params as never, query, body: maxBytes => readBody(req, maxBytes) }))
-      } catch (error) { json(res, ...failure(error)) }
-    } })]
+    ctx.webServer.register({ kind: 'prefix', path: '/orchestrator',
+      auth: request => request.method === 'GET' && request.url.pathname === STATUS_PATH ? 'anonymous' : 'required',
+      handler: async (req, res) => {
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        if (!url.pathname.startsWith('/orchestrator/api/')) { res.writeHead(404); res.end(); return }
+        if (ctx.webServer.port === undefined || !sameOrigin(req, ctx.webServer.port)) { json(res, 403, { error: 'Same-origin management request required' }); return }
+        try {
+          await runtime.ready
+          if (req.method === 'GET' && url.pathname === STATUS_PATH) { json(res, 200, serviceStatus(runtime)); return }
+          const project = req.headers['x-orchestrator-project']
+          const selected = typeof project === 'string' ? runtime.project?.manager.runtime(project) : undefined
+          if (project !== undefined && !selected) throw new RouteError(404, 'Unknown project')
+          const route = match(selected ? routes(selected.httpHost()) : table, req.method ?? 'GET', url.pathname.slice('/orchestrator/api/'.length).split('/'))
+          if (!route) throw new RouteError(404, 'Unknown operation')
+          const query = Object.fromEntries(url.searchParams)
+          json(res, 200, await route.run({ params: route.params as never, query, body: maxBytes => readBody(req, maxBytes) }))
+        } catch (error) { json(res, ...failure(error)) }
+      } })]
   return () => { for (const dispose of disposers) dispose() }
 }

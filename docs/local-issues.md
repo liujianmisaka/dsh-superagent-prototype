@@ -4,7 +4,7 @@ A local profile manages one trusted Git repository by default, or several in mul
 
 ## Windows quick start
 
-Use PowerShell 7, Git for Windows, a supported Node version (22.19+ in the 22 series or 24+), pnpm and DSH. The local startup check used Node 24.12 and DSH 0.2.2-alpha.2. Run these commands from this bundle checkout. Replace the repository path with the root of your target Git working tree. It needs at least one commit.
+Use PowerShell 7, Git for Windows, Node.js `^24.22.3 || >=26.13.1` and pnpm. Installation pins the project CLI to DeepSeek Harness `0.3.0-rc.4`. The launcher checks Node on PATH and can use a compatible Node bundled in the standard per-user DeepSeek Harness desktop installation. It keeps the existing global CLI and desktop profile intact. Run these commands from this bundle checkout. Replace the repository path with the root of your target Git working tree. It needs at least one commit.
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -19,13 +19,26 @@ An explicit `DSH_HOME` takes precedence for both `init` and `start`. The launche
 
 Use `-ProfileName` for a different profile, `-StateDir` for a new private directory outside the target repository, `-BaseRef` for a named branch or commit, and `-Port` to change the loopback port from 3082. Initialization refuses to replace an existing profile or state directory. For upgrades, rebuild and restart the existing profile.
 
-Start runs in the foreground. Open the URL printed by DSH, configure your model in DSH and select **Superagent → Issues**. Keep the URL private. Use Ctrl+C in the foreground console to stop. To check the live instance from a second terminal, run the following with the configured port.
+Start runs in the foreground. Open the URL printed by DSH, continue past the preview notice, configure your model in DSH and select **Superagent → Issues**. Keep the URL private. Use Ctrl+C in the foreground console to stop. To check the live instance from a second terminal, run the following with the configured port.
 
 ```powershell
 pwsh -File ./scripts/dsh-superagent.ps1 status -Port 3082
 ```
 
 The existing Python and tmux service manager is for Linux. Windows uses the foreground launcher. For a Windows GitHub installation, follow [deployment](006-deployment.md) with a dedicated Windows user, the absolute path to that account's gh.exe and a PowerShell prepare command using `$env:DSH_SUPERAGENT_DIR`. Keep the authentication directory specific to the agent. Windows CLI wrappers are for PowerShell 7. Native programs invoked by absolute path can bypass them.
+
+## Upgrading an existing checkout
+
+Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. Rebuild with `pnpm install --frozen-lockfile` and `pnpm build` after updating the checkout. For a linked profile, run only the original start command. Never run `init` or `--from-default-profile` over an existing profile.
+
+```powershell
+# Existing multi-project profile
+./scripts/dsh-superagent.ps1 start -MultiProject
+# From a second terminal
+./scripts/dsh-superagent.ps1 status -Port 3082
+```
+
+For a single project omit `-MultiProject`. The terminal status check returns health states and setup codes. Open the private URL printed by Harness to view full details. If a browser tab was left open, reopen it from the new URL. The package version of the SuperAgent plugin and the Harness CLI version are separate. Check the latter in the checkout with `pnpm exec dsh --version` using a supported Node version.
 
 ## One instance with several local projects
 
@@ -52,7 +65,7 @@ On Linux, follow the manual profile steps below using a new profile name and rep
 * Use the selector to switch in the current tab. Other tabs and running tasks keep their project. Save an Issue draft before switching. Each project has its own issue numbers, policy, prompts, model selection, pause switch, worker limit, sessions and worktrees. Settings and history live in `<stateDir>/projects/<id>/orchestrator.sqlite`. Adding a checkout starts a new history. Existing single-project data stays in its original profile.
 * **Global worker limit** defaults to 3 and accepts 1–64. The selector shows each project's active and queued counts. A project also respects its own worker limit in **Settings → Execution**. Ready projects take turns starting queued work. Reservations, automatic retries and follow-up wakes share capacity. Reducing the limit lets current work finish. The limit applies to scheduled Workers. It does not limit the main orchestrators, manual DSH chat activity or model requests.
 * Projects share one OS account, DSH provider configuration, deployment limits and worker PATH. Blocked command names are saved per project and combined for the process. Only group repositories that can safely share this access. Back up the entire state directory, including `projects.sqlite`, and each external repository.
-* API requests without a project header use Default. To target another project, send `x-orchestrator-project` with its stable ID from `GET /orchestrator/api/state` alongside the existing management header. Unknown IDs are rejected. Register with `POST /orchestrator/api/projects` and a JSON object containing `name`, `path` and optionally `ref`. Change the global limit with `PUT /orchestrator/api/projects/limit` and `{"limit": 3}`.
+* Management requests require an authenticated Harness browser session. Requests without a project header use Default. To target another project, send `x-orchestrator-project` with its stable ID from `GET /orchestrator/api/state` alongside the existing management header. Unknown IDs are rejected. Register with `POST /orchestrator/api/projects` and a JSON object containing `name`, `path` and optionally `ref`. Change the global limit with `PUT /orchestrator/api/projects/limit` and `{"limit": 3}`.
 
 ## Manual profile setup on Linux or Windows
 
@@ -61,8 +74,8 @@ Build the bundle, create a **new** DSH web profile and link this checkout as des
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-dsh --profile superagent-local --from-default-profile web --dump-config >/dev/null
-dsh plugin --profile superagent-local add "link:$PWD"
+pnpm exec dsh --profile superagent-local --from-default-profile web --dump-config >/dev/null
+pnpm exec dsh plugin --profile superagent-local add "link:$PWD"
 ```
 
 Set the profile's `cordis.patch.yml` to the following, using absolute paths appropriate to the host.
@@ -79,7 +92,7 @@ Set the profile's `cordis.patch.yml` to the following, using absolute paths appr
     localRef: HEAD
 ```
 
-Run `dsh --profile superagent-local --no-open`. Omitting both `multiProject` and `localRepository` keeps the existing GitHub setup, account checks and PR flow. Never reuse a GitHub state directory for local work or point an existing local profile at a different checkout. The host checks the binding before resuming sessions.
+Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiProject` and `localRepository` keeps the existing GitHub setup, account checks and PR flow. Never reuse a GitHub state directory for local work or point an existing local profile at a different checkout. The host checks the binding before resuming sessions.
 
 ## Issue workflow
 

@@ -9,6 +9,22 @@ import { SetupError } from '../src/setup.ts'
 
 type Handler = (req: unknown, res: unknown) => Promise<void>
 type Headers = Record<string, string | undefined>
+it('requires Harness authentication for panel operations and only exposes a minimal loopback status', async () => {
+  let policy!: (request: { method: string; url: URL }) => string
+  const ctx = { webServer: { host: '127.0.0.1', register: (route: { auth: typeof policy }) => { policy = route.auth; return () => {} } } }
+  registerHttp(ctx as never, {} as HttpHost)
+  const access = (method: string, path: string) => policy({ method, url: new URL('http://localhost/orchestrator/api/' + path) })
+  expect(access('GET', 'status')).toBe('anonymous')
+  expect(access('POST', 'status')).toBe('required')
+  for (const path of ['state', 'settings', 'projects', 'issues', 'status/']) expect(access('GET', path)).toBe('required')
+  const request = serve({ health: { runtime: { state: 'paused', detail: 'secret' } }, setupProblem: {
+    place: 'deployment', code: 'environmentFailed', detail: 'secret', values: { output: 'secret' } } })
+  const status = await request('GET', 'status')
+  expect(status.status).toBe(200)
+  expect(JSON.stringify(status)).not.toContain('secret')
+  expect((await request('GET', 'status', undefined, { 'x-orchestrator-request': undefined })).status).toBe(403)
+})
+
 /** Mount management HTTP routes on a fake web server and return a request helper that includes default panel headers. */
 function serve(runtime: Partial<Record<keyof HttpHost, unknown>>, host = '127.0.0.1') {
   let handler: Handler = async () => {}

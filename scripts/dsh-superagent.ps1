@@ -19,16 +19,41 @@ $profileDir = Join-Path $homeDir "profiles/$ProfileName"
 # Keep the caller's environment intact when invoked directly from a PowerShell session.
 function Invoke-SuperagentDsh {
   $previousHome = $env:DSH_HOME
+  $previousPath = $env:PATH
+  $cli = Join-Path $root 'node_modules/@deepseek-ai/dsh/lib/bin.js'
+  if (!(Test-Path -LiteralPath $cli)) { throw 'Run pnpm install --frozen-lockfile in this checkout first.' }
+  $candidates = @(
+    (Get-Command node -CommandType Application -ErrorAction SilentlyContinue).Source
+    if ($env:LOCALAPPDATA) {
+      Join-Path $env:LOCALAPPDATA 'Programs/DeepSeek Harness/resources/runtime/primary-runtime/dependencies/node/bin/node.exe'
+    }
+  )
+  $runtime = $null
+  foreach ($candidate in $candidates) {
+    if (!$candidate -or !(Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    $version = [version](& $candidate -p 'process.versions.node')
+    if (($version.Major -eq 24 -and $version -ge [version]'24.22.3') -or $version -ge [version]'26.13.1') {
+      $runtime = $candidate
+      break
+    }
+  }
+  if (!$runtime) { throw 'Harness 0.3.0-rc.4 requires Node.js ^24.22.3 or >=26.13.1.' }
   try {
     $env:DSH_HOME = $homeDir
-    dsh @args
+    $env:PATH = (Split-Path -Parent $runtime) + [IO.Path]::PathSeparator + $previousPath
+    if ($Action -eq 'start') {
+      $cliVersion = (Get-Content -LiteralPath (Join-Path $root 'node_modules/@deepseek-ai/dsh/package.json') -Raw | ConvertFrom-Json).version
+      Write-Host "DeepSeek Harness $cliVersion | Node.js $version | $ProfileName"
+    }
+    & $runtime $cli @args
   } finally {
     $env:DSH_HOME = $previousHome
+    $env:PATH = $previousPath
   }
 }
 
 if ($Action -eq 'status') {
-  $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/orchestrator/api/state" -Headers @{'x-orchestrator-request'='1'} -TimeoutSec 10
+  $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/orchestrator/api/status" -Headers @{'x-orchestrator-request'='1'} -TimeoutSec 10
   $response | ConvertTo-Json -Depth 8
   if ($response.setup.problem) { exit 3 }
   if ($response.health.runtime.state -ne 'ready') { exit 1 }

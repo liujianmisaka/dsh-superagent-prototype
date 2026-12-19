@@ -10,12 +10,12 @@ interface Row { id?: string; name: string; disabled?: unknown; config?: Record<s
 async function patched(): Promise<Row[]> {
   const cordis = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/cordis/package.json'))
   const include = cordis.resolve('@deepseek-ai/cordis-plugin-include')
-  const { entryListSchema, applyEntryPatches } = await import(include) as {
-    entryListSchema: unknown; applyEntryPatches(data: Row[], patches: unknown[], warn: (message: string) => void): Row[] }
-  const yaml = await import(createRequire(include).resolve('js-yaml')) as { load(text: string, options: { schema: unknown }): unknown }
-  const patches = yaml.load(readFileSync(join(import.meta.dirname, '..', 'cordis.patch.yml'), 'utf8'), { schema: entryListSchema }) as unknown[]
+  const { parseEntryYaml, applyEntryPatches } = await import(include) as {
+    parseEntryYaml(text: string): unknown[]
+    applyEntryPatches(data: Row[], patches: unknown[], warn: (message: string) => void): { data: Row[] } }
+  const patches = parseEntryYaml(readFileSync(join(import.meta.dirname, '..', 'cordis.patch.yml'), 'utf8'))
   const warnings: string[] = []
-  const rows = applyEntryPatches([], patches, message => { warnings.push(message) })
+  const { data: rows } = applyEntryPatches([], patches, message => { warnings.push(message) })
   expect(warnings).toEqual([])
   return rows
 }
@@ -25,6 +25,18 @@ const flat = (rows: readonly Row[]): Row[] => rows.flatMap(row => [row, ...Array
 /** A preset the patch defines, by its id. */
 const presetOf = (rows: readonly Row[], id: string) => rows.map(row => row.config as { id?: string; order?: number; plugins: Row[] })
   .find(config => config?.id === id)!
+
+it('loads the pinned CLI and resolves every built-in plugin used by the two presets', async () => {
+  const local = createRequire(import.meta.url)
+  const cli = createRequire(local.resolve('@deepseek-ai/dsh/package.json'))
+  expect(local('@deepseek-ai/dsh/package.json').version).toBe(local('../package.json').engines.dsh)
+  const rows = await patched()
+  for (const id of [ROUTER_PRESET, WORKER_PRESET]) {
+    for (const { name } of flat(presetOf(rows, id).plugins)) {
+      if (name.startsWith('@deepseek-ai/')) expect(cli.resolve(name), name).toBeTruthy()
+    }
+  }
+})
 
 it('defines the worker preset Executor Sessions run under, with a shell that moves long commands to the background', async () => {
   const rows = await patched()

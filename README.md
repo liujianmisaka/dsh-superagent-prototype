@@ -8,6 +8,8 @@ dsh-superagent is a proactive coding agent for one GitHub repository, packaged a
 
 It is also a way of working with an agent: **take as little human attention as possible, and give as much value as possible.** An agent that can act for a whole team can also waste a whole team's attention, so it acts only when asked or when a rule the team wrote allows it, and speaks only when someone must act or can use a result. [docs/000-philosophy.md](docs/000-philosophy.md) explains the principle and what it asks of the operator.
 
+This checkout uses **DeepSeek Harness 0.3.0-rc.4** with Node.js `^24.22.3 || >=26.13.1`. The launchers use the local CLI installed by `pnpm install --frozen-lockfile`. Existing installations can [upgrade in place](docs/local-issues.md#upgrading-an-existing-checkout) without recreating a profile.
+
 ## Local issues on Windows and Linux
 
 To run without GitHub, use a dedicated DSH profile. Set `localRepository` for a single checkout or `multiProject: true` for a shared panel with **Default**, a project switcher and a global worker limit. On Windows, run `./scripts/dsh-superagent.ps1 init -MultiProject` and then `./scripts/dsh-superagent.ps1 start -MultiProject` after building. The **Issues** tab supports drafts, comments, explicit dispatch, history and review of local commits. The default deployment still uses GitHub.
