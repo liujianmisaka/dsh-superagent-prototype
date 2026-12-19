@@ -87,6 +87,20 @@ it('takes no `dsh plugin` command of the profile for its service', async () => {
     `${service} node node /opt/my tools/dsh --profile superagent --no-open`)
   expect(await status('superagent')).toMatchObject({ pids: [service] })
 })
+it('passes the selected LAN address and overlay to Harness and probes that listener', async () => {
+  const url = new URL(await answering())
+  const pid = sleeper()
+  writeFileSync(join(root, 'pane'), `${pid}\n`)
+  started(service(pid))
+  // The fake selector maps the requested address to the local test listener.
+  writeFileSync(join(root, 'scripts', 'lan.mjs'), "if (process.argv[2] !== '192.168.1.9') process.exit(1); console.log('127.0.0.1')")
+  expect((await run('start', '--bind-address', '192.168.1.9')).code).toBe(2)
+  const launch = await run('start', '--lan', '--bind-address', '192.168.1.9', '--port', url.port, '--timeout', '5')
+  expect(launch).toMatchObject({ code: 0 })
+  const tmux = readFileSync(join(root, 'tmux.log'), 'utf8')
+  expect(tmux).toContain(`--profile superagent --patch '${realpathSync(root)}/scripts/lan.patch.yml' --host 127.0.0.1 --port ${url.port} --no-open`)
+}, 15_000)
+
 it('records the service PID at start, and still refuses a second instance the scan finds', async () => {
   const url = await answering()
   const pid = sleeper()

@@ -41,6 +41,33 @@ function serve(runtime: Partial<Record<keyof HttpHost, unknown>>, host = '127.0.
   }
 }
 
+it('requires native authentication for remote probes and all LAN management operations', () => {
+  const host = '192.168.5.81'
+  let policy!: (request: { method: string; url: URL; socket?: { remoteAddress: string }; headers: Headers }) => string
+  const ctx = { webServer: { host, register: (route: { auth: typeof policy }) => { policy = route.auth; return () => {} } } }
+  registerHttp(ctx as never, {} as HttpHost)
+  const access = (path: string, remoteAddress?: string) => policy({
+    method: 'GET', url: new URL(`http://${host}:3082/orchestrator/api/${path}`),
+    socket: remoteAddress ? { remoteAddress } : undefined, headers: { 'x-forwarded-for': host }
+  })
+  expect(access('status', host)).toBe('anonymous')
+  expect(access('status', '192.168.5.82')).toBe('required')
+  expect(access('status')).toBe('required')
+  for (const path of ['issues', 'state', 'settings', 'projects']) expect(access(path, host)).toBe('required')
+})
+
+it('accepts only the bound private address, exact port and matching LAN origin', async () => {
+  const host = '10.2.3.4:3082'
+  const call = serve({ health: {} }, '10.2.3.4')
+  const probe = (headers: Headers) => call('GET', 'status', undefined, { host, ...headers })
+  expect((await probe({ origin: 'http://' + host })).status).toBe(200)
+  for (const headers of [{ host: 'localhost:3082' }, { host: '127.0.0.1:3082' }, { host: '10.2.3.5:3082' },
+    { host: '10.2.3.4:3000' }, { origin: 'https://' + host }, { origin: 'null' }, { origin: 'http://10.2.3.5:3082' },
+    { host: 'example.com:3082', 'x-forwarded-host': host }, { 'x-orchestrator-request': undefined }]) {
+    expect((await probe(headers)).status).toBe(403)
+  }
+})
+
 it('answers each kind of failure with its own status', async () => {
   const saves: unknown[] = []
   const call = serve({
@@ -92,8 +119,9 @@ it('answers only a same-origin request from the panel on the loopback address', 
       body: { error: 'Same-origin management request required' } })
   }
   expect(await post({ host: 'localhost:3082', origin: 'http://localhost:3082' })).toMatchObject({ status: 200 })
-  // Management routes require a loopback Web server.
-  expect(() => serve({}, '0.0.0.0')).toThrow('Orchestrator management requires a loopback Web server')
+  for (const address of ['0.0.0.0', '::', '8.8.8.8', 'example.com', '127.0.0.2', '169.254.0.1', '192.168.0.999']) {
+    expect(() => serve({}, address)).toThrow('loopback or a private IPv4 address')
+  }
 })
 
 it('answers a prompt save that lost a race with 409, and a settings body over 128 KiB with 400', async () => {

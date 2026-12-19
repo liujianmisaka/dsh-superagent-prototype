@@ -14,7 +14,7 @@ This checkout uses **DeepSeek Harness 0.3.0-rc.4** with Node.js `^24.22.3 || >=2
 
 To run without GitHub, use a dedicated DSH profile. Set `localRepository` for a single checkout or `multiProject: true` for a shared panel with **Default**, a project switcher and a global worker limit. On Windows, run `./scripts/dsh-superagent.ps1 init -MultiProject` and then `./scripts/dsh-superagent.ps1 start -MultiProject` after building. The **Issues** tab supports drafts, comments, explicit dispatch, history and review of local commits. The default deployment still uses GitHub.
 
-See [Windows and local issue setup](docs/local-issues.md) for the PowerShell launcher, Linux configuration and verification steps.
+See [Windows and local issue setup](docs/local-issues.md) for the PowerShell launcher, Linux configuration and verification steps. For optional [trusted LAN access](docs/local-issues.md#trusted-lan-access), add `-Lan` on Windows or `--lan` on Linux.
 
 ## GitHub setup
 

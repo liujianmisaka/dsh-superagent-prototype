@@ -83,7 +83,7 @@ def state(url):
     request = urllib.request.Request(url.rstrip('/') + '/orchestrator/api/status',
                                      headers={'x-orchestrator-request': '1'})
     try:
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=2) as response:
             value = json.load(response)
         # Keys omitted by another version read as empty so the service is not mistaken for unreachable.
         health, setup = value.get('health') or {}, value.get('setup') or {}
@@ -175,7 +175,12 @@ def start(args):
         log.touch()
         prune_logs(args.profile)
         # `exec` replaces the shell so the pane PID printed by tmux is the DSH service process itself.
-        command = ('umask 077; exec ' + shlex.join([dsh, '--profile', args.profile, '--no-open'])
+        launch = [dsh, '--profile', args.profile]
+        if args.lan:
+            print(f'Trusted LAN only. Pair devices at {args.url}/ and keep the Harness token private.')
+            launch.extend(['--patch', str(ROOT / 'scripts' / 'lan.patch.yml'), '--host', args.bind_address, '--port', str(args.port)])
+        launch.append('--no-open')
+        command = ('umask 077; exec ' + shlex.join(launch)
                    + ' >> ' + shlex.quote(str(log)) + ' 2>&1')
         # Reuse an existing tmux session without disturbing other windows.
         target = ['new-window', '-t', '=' + session + ':'] if exists else ['new-session', '-s', session]
@@ -212,7 +217,10 @@ def main():
     parser.add_argument('action', choices=['start', 'stop', 'restart', 'status'])
     parser.add_argument('--profile', default=os.environ.get('DSH_SUPERAGENT_PROFILE') or 'superagent',
                         help='DSH profile that loads dsh-superagent; its tmux session is dsh-<profile>.')
-    parser.add_argument('--url', default=os.environ.get('DSH_SUPERAGENT_URL') or 'http://127.0.0.1:3082',
+    parser.add_argument('--lan', action='store_true', help='Bind one local private IPv4 address for this run.')
+    parser.add_argument('--bind-address', help='Select an assigned LAN IPv4 address with --lan.')
+    parser.add_argument('--port', type=int, help='LAN port (default 3082).')
+    parser.add_argument('--url',
                         help='Health-check URL; override after changing the profile port.')
     parser.add_argument('--timeout', type=float, default=60, help='Startup timeout in seconds.')
     parser.add_argument('--stop-timeout', type=float, default=300,
@@ -224,6 +232,22 @@ def main():
         parser.error('--timeout and --stop-timeout must be positive')
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', args.profile):
         parser.error('--profile must be a DSH profile name')
+    if args.lan:
+        if args.action == 'stop' or args.url is not None:
+            parser.error('Use --lan with start, restart or status and omit --url.')
+        args.port = 3082 if args.port is None else args.port
+        if not 1 <= args.port <= 65535:
+            parser.error('--port must be in 1..65535')
+        selection = [] if args.bind_address is None else [args.bind_address]
+        result = subprocess.run(['node', str(ROOT / 'scripts' / 'lan.mjs'), *selection], capture_output=True, text=True)
+        if result.returncode:
+            parser.error(result.stderr.strip())
+        args.bind_address = result.stdout.strip()
+        args.url = f'http://{args.bind_address}:{args.port}'
+    else:
+        if args.bind_address is not None or args.port is not None:
+            parser.error('--bind-address and --port require --lan')
+        args.url = args.url or os.environ.get('DSH_SUPERAGENT_URL') or 'http://127.0.0.1:3082'
     os.umask(0o077)
     with (control(args.profile) / 'operation.lock').open('a') as lock:
         try:

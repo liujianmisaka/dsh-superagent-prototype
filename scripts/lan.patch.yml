@@ -1,0 +1,6 @@
+# Applied only for this invocation, after the existing profile's fixed loopback row.
+- id: webserver
+  config:
+    host: !!js ctx.webStartup.host ?? '127.0.0.1'
+    port: !!js ctx.webStartup.port ?? 3082
+    tls: !!js ctx.webStartup.tls

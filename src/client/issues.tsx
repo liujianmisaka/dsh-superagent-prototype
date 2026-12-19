@@ -1,7 +1,7 @@
 /** Local issue management. Editing and commenting never dispatch a request. */
 import { useRef, useState } from 'react'
 import type { Issue, IssueRequest } from '../app/issues.ts'
-import { usePoll } from './api.ts'
+import { randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 import { MarkdownLite } from './widgets.tsx'
@@ -48,7 +48,7 @@ function useMutation(id?: string) {
   const { call } = usePanel()
   const pending = useRef<IssueRequest>()
   return async (action: IssueRequest['action']) => {
-    if (!pending.current || JSON.stringify(pending.current.action) !== JSON.stringify(action)) pending.current = { action, requestId: crypto.randomUUID() }
+    if (!pending.current || JSON.stringify(pending.current.action) !== JSON.stringify(action)) pending.current = { action, requestId: randomId() }
     const body = pending.current
     const result = await (id ? call('POST issues/:id', { id, body }) : call('POST issues', { body }))
     pending.current = undefined

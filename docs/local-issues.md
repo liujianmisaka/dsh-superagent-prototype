@@ -27,6 +27,39 @@ pwsh -File ./scripts/dsh-superagent.ps1 status -Port 3082
 
 The existing Python and tmux service manager is for Linux. Windows uses the foreground launcher. For a Windows GitHub installation, follow [deployment](006-deployment.md) with a dedicated Windows user, the absolute path to that account's gh.exe and a PowerShell prepare command using `$env:DSH_SUPERAGENT_DIR`. Keep the authentication directory specific to the agent. Windows CLI wrappers are for PowerShell 7. Native programs invoked by absolute path can bypass them.
 
+## Trusted LAN access
+
+Local-only mode remains the default. Stop the current instance before changing modes and keep the same profile and DSH home. Skip `init` for an existing installation. After rebuilding, choose one start command. Omit `-MultiProject` for a single project.
+
+```powershell
+# Discover one private IPv4 address
+./scripts/dsh-superagent.ps1 start -MultiProject -Lan
+
+# Or select the computer's actual LAN address
+./scripts/dsh-superagent.ps1 start -MultiProject -Lan -BindAddress 192.168.5.81
+
+# From another terminal on the server
+./scripts/dsh-superagent.ps1 status -Lan -BindAddress 192.168.5.81
+```
+
+Use `-Port` on both LAN commands for a custom port. LAN mode applies a temporary Harness webserver overlay with port 3082 by default, independent of the saved local port. It listens on the chosen IP only. Use that IP on the host computer too. After stopping, start without LAN options to return to the original profile and port.
+
+1. On the host, open the private login URL printed by Harness. Keep its token secret.
+2. On a trusted device on the same network, open just the root URL, for example `http://192.168.5.81:3082/`, and request pairing.
+3. In **Settings → Remote connection** on the host, compare the codes and approve only the matching request. A paired device has owner access, including the ability to run commands. Use device management to sign it out. Harness also provides QR login.
+4. If connection times out, check the selected network, client isolation and proxy settings. The launcher leaves Windows Firewall unchanged. If an inbound rule is needed, restrict it to the Private profile, selected local address, TCP port and trusted clients on the local subnet. Avoid public networks and router port forwarding.
+
+The launcher uses HTTP. Credentials travel unencrypted. Use only on a trusted network. For a custom HTTPS deployment, use Harness with its TLS options and a certificate trusted by each client. See [Harness remote connection](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/client/remote-connection/README.md).
+
+Automatic discovery excludes loopback, non-private addresses and common virtual interface names. When no unique candidate remains, check the listed addresses and specify the IP assigned to the intended interface. Only IPv4 addresses in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16` are accepted. Recheck after a DHCP change.
+
+The Linux tmux launcher accepts the same options on `start`, `restart` and `status`. Omit `--bind-address` for discovery. The LAN address determines the health-check URL. Omit `--url` in this mode.
+
+```bash
+./scripts/dsh-superagent start --profile superagent --lan --bind-address 192.168.5.81 --port 3082
+./scripts/dsh-superagent status --profile superagent --lan --bind-address 192.168.5.81 --port 3082
+```
+
 ## Upgrading an existing checkout
 
 Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. Rebuild with `pnpm install --frozen-lockfile` and `pnpm build` after updating the checkout. For a linked profile, run only the original start command. Never run `init` or `--from-default-profile` over an existing profile.

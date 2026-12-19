@@ -158,9 +158,9 @@ Setup must succeed before polling or work starts. Overview lists missing require
 
 ### Management API
 
-The panel uses the authenticated Harness browser session. The service scripts use a separate loopback `GET status` endpoint that exposes health states and setup codes only. All other operations require a Harness login, including `GET state`.
+The panel uses the authenticated Harness browser session. The service scripts use a separate host-local `GET status` endpoint that exposes health states and setup codes only. All other operations require a Harness login, including `GET state`.
 
-Send requests to `http://127.0.0.1:<port>/orchestrator/api/` with `x-orchestrator-request: 1`. The host must be `127.0.0.1:<port>` or `localhost:<port>`. An unauthenticated management request can return 401. Missing headers or an `Origin` from another site receive 403.
+With the default local binding, send requests to `http://127.0.0.1:<port>/orchestrator/api/` with `x-orchestrator-request: 1`. The host must be `127.0.0.1:<port>` or `localhost:<port>`. In LAN mode, use the bound private IPv4 address and port for both the URL and Host. Only a direct TCP peer matching the bound IP can read the reduced status without login. A local forwarding service can appear to be that peer. Keep the listener off public proxies. An unauthenticated management request can return 401. Missing headers or an `Origin` from another site receive 403.
 
 API saves have the panel's permissions. They can change execution environment and setup account fields, unlike saves made through the main Session's tools.
 

@@ -5,6 +5,8 @@ param(
   [Parameter(Position=0, Mandatory)][ValidateSet('init','start','status')][string]$Action,
   [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]*$')][string]$ProfileName = 'superagent-local',
   [switch]$MultiProject,
+  [switch]$Lan,
+  [ValidateNotNullOrEmpty()][string]$BindAddress,
   [string]$Repository,
   [string]$StateDir,
   [string]$BaseRef = 'HEAD',
@@ -16,32 +18,37 @@ $root = Split-Path -Parent $PSScriptRoot
 $homeDir = if ($env:DSH_HOME) { [IO.Path]::GetFullPath($env:DSH_HOME, $PWD.Path) } else { Join-Path $HOME '.dsh-superagent' }
 $profileDir = Join-Path $homeDir "profiles/$ProfileName"
 
-# Keep the caller's environment intact when invoked directly from a PowerShell session.
-function Invoke-SuperagentDsh {
-  $previousHome = $env:DSH_HOME
-  $previousPath = $env:PATH
-  $cli = Join-Path $root 'node_modules/@deepseek-ai/dsh/lib/bin.js'
-  if (!(Test-Path -LiteralPath $cli)) { throw 'Run pnpm install --frozen-lockfile in this checkout first.' }
+if ($BindAddress -and !$Lan) { throw '-BindAddress requires -Lan.' }
+if ($Lan -and $Action -eq 'init') { throw 'Use -Lan with start or status. Initialization always uses loopback.' }
+
+function Get-SuperagentNode {
   $candidates = @(
     (Get-Command node -CommandType Application -ErrorAction SilentlyContinue).Source
     if ($env:LOCALAPPDATA) {
       Join-Path $env:LOCALAPPDATA 'Programs/DeepSeek Harness/resources/runtime/primary-runtime/dependencies/node/bin/node.exe'
     }
   )
-  $runtime = $null
   foreach ($candidate in $candidates) {
     if (!$candidate -or !(Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
     $version = [version](& $candidate -p 'process.versions.node')
     if (($version.Major -eq 24 -and $version -ge [version]'24.22.3') -or $version -ge [version]'26.13.1') {
-      $runtime = $candidate
-      break
+      return $candidate
     }
   }
-  if (!$runtime) { throw 'Harness 0.3.0-rc.4 requires Node.js ^24.22.3 or >=26.13.1.' }
+  throw 'Harness 0.3.0-rc.4 requires Node.js ^24.22.3 or >=26.13.1.'
+}
+
+# Keep the caller's environment intact when invoked directly from a PowerShell session.
+function Invoke-SuperagentDsh {
+  $previousHome = $env:DSH_HOME
+  $previousPath = $env:PATH
+  $cli = Join-Path $root 'node_modules/@deepseek-ai/dsh/lib/bin.js'
+  if (!(Test-Path -LiteralPath $cli)) { throw 'Run pnpm install --frozen-lockfile in this checkout first.' }
   try {
     $env:DSH_HOME = $homeDir
     $env:PATH = (Split-Path -Parent $runtime) + [IO.Path]::PathSeparator + $previousPath
     if ($Action -eq 'start') {
+      $version = & $runtime -p 'process.versions.node'
       $cliVersion = (Get-Content -LiteralPath (Join-Path $root 'node_modules/@deepseek-ai/dsh/package.json') -Raw | ConvertFrom-Json).version
       Write-Host "DeepSeek Harness $cliVersion | Node.js $version | $ProfileName"
     }
@@ -52,8 +59,15 @@ function Invoke-SuperagentDsh {
   }
 }
 
+$address = '127.0.0.1'
+if ($Action -ne 'status' -or $Lan) { $runtime = Get-SuperagentNode }
+if ($Lan) {
+  $selection = @(if ($BindAddress) { $BindAddress })
+  $address = & $runtime (Join-Path $PSScriptRoot 'lan.mjs') @selection
+  if ($LASTEXITCODE -ne 0 -or !$address) { throw 'LAN address selection failed.' }
+}
 if ($Action -eq 'status') {
-  $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/orchestrator/api/status" -Headers @{'x-orchestrator-request'='1'} -TimeoutSec 10
+  $response = Invoke-RestMethod -NoProxy -Uri "http://${address}:$Port/orchestrator/api/status" -Headers @{'x-orchestrator-request'='1'} -TimeoutSec 10
   $response | ConvertTo-Json -Depth 8
   if ($response.setup.problem) { exit 3 }
   if ($response.health.runtime.state -ne 'ready') { exit 1 }
@@ -90,5 +104,10 @@ if ($Action -eq 'init') {
   return
 }
 if (!(Test-Path -LiteralPath $profileDir)) { throw "Profile not found at $profileDir. Run init or set DSH_HOME to the existing profile's home." }
-Invoke-SuperagentDsh --profile $ProfileName --no-open
+$options = @('--profile', $ProfileName)
+if ($Lan) {
+  Write-Warning "Trusted LAN only. Pair devices at http://${address}:$Port/ and keep the Harness token private."
+  $options += @('--patch', (Join-Path $PSScriptRoot 'lan.patch.yml'), '--host', $address, '--port', "$Port")
+}
+Invoke-SuperagentDsh @options --no-open
 exit $LASTEXITCODE
