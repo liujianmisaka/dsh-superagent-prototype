@@ -93,11 +93,13 @@ export interface PanelServer {
   threads: ThreadRow[]
   threadPages: (key: string, query: { before?: string; around?: string }) => ThreadPageView | undefined
   person: TicketRow[]; search: Pick<ApiResponse<'GET search'>, 'items' | 'threads'>; history: HistoryView
-  requests: { path: string; method: string; body?: unknown }[]
+  requests: { path: string; method: string; project?: string; body?: unknown }[]
   /** Requests with undeclared query params or invalid body presence; asserted empty after each test. */
   misuse: string[]
   queued: Set<string>
   searching?: (query: string) => Promise<void>
+  projects?: StateView['projects']
+  issue?: ApiResponse<'GET issues/:id'>
   setup: SetupView
   health: Record<string, Health>
   /** When true, all API requests return an empty 404 to simulate the host plugin being stopped. */
@@ -158,7 +160,7 @@ function sourceStatuses(): SourceStatusRow[] {
   })
 }
 const stateView = (): StateView => ({
-  setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
+  projects: server.projects, setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
   masterId: 'master', paused: server.settings.paused,
   // The panel does not read health; the service script does.
   health: {},
@@ -291,6 +293,21 @@ const ticketOf = (id: string) =>
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
+  'GET issues': { query: ['q', 'state', 'offset'], answer: () => ({ items: [], more: false }) },
+  'GET issues/:id/diff/:ticket/:head': { answer: () => ({ text: '', truncated: false }) },
+  'GET issues/:id': { query: ['offset'], answer: () => server.issue ?? refuse(404, 'Issue not found') },
+  'POST issues': { body: true, answer: ({ body: { action } }) => {
+    if (!server.setup.local || action.kind !== 'create') return refuse(404, 'Local issues disabled')
+    server.issue = { issue: { id: 1, title: action.title, body: action.body, state: 'open', revision: 1, updated: '2026-01-01' },
+      messages: [], tickets: [], more: false, pending: false }
+    return { id: 1 }
+  } },
+  'POST issues/:id': { body: true, answer: () => server.issue ? { id: server.issue.issue.id } : refuse(404, 'Local issues disabled') },
+  'POST projects': { body: true, answer: ({ body }) => {
+    server.projects?.items.push({ ...body, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
+    return { id: 'second' }
+  } },
+  'PUT projects/limit': { body: true, answer: ({ body }) => body },
   'GET state': { answer: stateView },
   'GET overview': { answer: overviewView },
   'GET search': { query: ['q'], answer: async ({ query }) => {
@@ -439,10 +456,12 @@ export function usePanelServer(cleanup: () => void) {
       const path = address.pathname.replace('/orchestrator/api/', '')
       const method = init?.method ?? 'GET'
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined
-      server.requests.push({ path: decodeURIComponent(`${path}${address.search}`), method, ...body === undefined ? {} : { body } })
+      const project = new Headers(init?.headers).get('x-orchestrator-project')
+      server.requests.push({ ...project ? { project } : {}, path: decodeURIComponent(`${path}${address.search}`), method, ...body === undefined ? {} : { body } })
       const route = match(method, path.split('/'))
       if (!route) return new Reply({ error: 'Unknown operation' }, 404)
       const answer = await run(route.key, route.params, address.searchParams, body)
+      if (route.key === 'GET state' && server.projects) return new Reply({ ...stateView(), projects: { ...server.projects, current: project ?? 'default' } }, 200)
       return answer instanceof Refusal ? new Reply(answer.body, answer.status) : new Reply(answer, 200)
     }))
   })

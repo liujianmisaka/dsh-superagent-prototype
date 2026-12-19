@@ -72,6 +72,11 @@
 .dt-event-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .dt-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dt-filters .dt-search { margin-left: auto; }
+.dt-filters .dt-project-select { width: auto; max-width: 100%; flex: 0 1 310px; }
+.dt-project-path { overflow-wrap: anywhere; }
+.dt-filters .dt-project-path { flex: 1 1 260px; }
+.dt-global-limit { margin-left: auto; font-size: 13px; }
+.dt-global-limit .dt-input { width: 72px; }
 .dt-form { display: flex; flex-direction: column; gap: 24px; }
 .dt-fieldset { display: flex; flex-direction: column; gap: inherit; min-width: 0; margin: 0; padding: 0; border: 0; }
 .dt-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; min-width: 0; }

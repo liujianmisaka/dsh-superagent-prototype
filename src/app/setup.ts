@@ -2,11 +2,17 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { UserError } from '../core/index.ts'
 import { SETUP_FIELDS, resolveDeployment, resolveFeishuBot, workerProbe, type Deployment, type Machine } from '../deployment.ts'
-import { agentVariables, applyEnvironment, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
+import { agentVariables, applyEnvironment, localVariables, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
 import type { Settings, SettingsBlock } from '../policy.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 
+export interface SharedEnvironment {
+  readonly stateDir: string
+  refreshEnvironment(): Promise<void>
+}
+
 export interface SetupHost {
+  readonly shared?: SharedEnvironment
   readonly context: Context
   readonly machine: Machine
   readonly lifetime: AbortSignal
@@ -31,8 +37,9 @@ export class Setup {
   private readonly variables: Record<string, string | undefined>
   private restoreEnvironment?: () => void
   constructor(private readonly host: SetupHost) {
-    this.path = withoutDirectory(process.env.PATH ?? '', workerBin(host.machine.stateDir))
-    this.variables = agentVariables(host.machine.stateDir)
+    const root = host.shared?.stateDir ?? host.machine.stateDir
+    this.path = withoutDirectory(process.env.PATH ?? '', workerBin(root))
+    this.variables = host.machine.localRepository ? localVariables(root) : agentVariables(root)
   }
   /** Host command environment with agent git variables applied and the worker shim directory excluded from PATH. */
   get commandEnvironment(): Record<string, string | undefined> { return { ...this.variables, PATH: this.path } }
@@ -43,8 +50,12 @@ export class Setup {
   configured(): boolean { return this.resolved !== undefined }
   /** Resolve deployment accounts and apply the worker environment, recording `SetupError` failures in `problem`/`feishuProblem` and rethrowing unexpected errors. */
   async run(settings: Settings): Promise<boolean> {
+    // A local probe invokes Git before setup has written its config. Remove inherited repository
+    // and GIT_CONFIG_COUNT first, since DSH strips GIT_CONFIG_KEY_* from subprocesses.
+    if (!this.host.shared && this.host.machine.localRepository) this.restoreEnvironment = applyEnvironment(this.variables, this.host.machine.stateDir, this.path)
     try { this.resolved = await this.resolve(settings); return true }
     catch (error) {
+      this.restore()
       if (!(error instanceof SetupError)) throw error
       this.problem = error.problem
       return false
@@ -60,18 +71,20 @@ export class Setup {
   /** Verify account CLIs for a modified source block before saving, ignoring setup errors belonging to other blocks. */
   async checkAccounts(block: SettingsBlock, settings: Settings): Promise<void> {
     const { machine } = this.host
+    if (block !== 'source:feishu' && block !== 'source:github') return
     const check = block === 'source:feishu' ? resolveFeishuBot(machine, settings.sources.feishu?.config, this.probe())
       : resolveDeployment(machine, settings.sources.github?.config, this.probe())
     await check.catch((error: unknown) => { if (!(error instanceof SetupError) || error.place === block.slice(7)) throw error })
   }
   async blockCommands(blocked: readonly string[]): Promise<void> {
+    if (this.host.shared) return this.host.shared.refreshEnvironment()
     if (this.resolved) await writeEnvironment(this.resolved, blocked)
   }
   restore(): void { this.restoreEnvironment?.(); this.restoreEnvironment = undefined }
   /** Probes CLIs the way worker shells run them, using `stateDir` as `cwd` since it exists even before the repository clone is valid. */
   private probe() {
     const { context, machine, lifetime } = this.host
-    return workerProbe(context.subprocess, machine.stateDir, machine.stateDir, lifetime)
+    return workerProbe(context.subprocess, this.host.shared?.stateDir ?? machine.stateDir, machine.stateDir, lifetime)
   }
   private async resolve(settings: Settings): Promise<Deployment> {
     const { context, machine, lifetime } = this.host
@@ -88,8 +101,12 @@ export class Setup {
       if (error instanceof SetupError) throw error
       throw new SetupError('environmentFailed', { output: error instanceof Error ? error.message : String(error) })
     }
+    if (this.host.shared) {
+      await verifyEnvironment({ stateDir: this.host.shared.stateDir }, context.subprocess, lifetime).catch(machineProblem)
+      return resolved
+    }
     await writeEnvironment(resolved, settings.executor.blockedCommands).catch(machineProblem)
-    this.restoreEnvironment = applyEnvironment(this.variables, machine.stateDir, this.path)
+    this.restoreEnvironment ??= applyEnvironment(this.variables, machine.stateDir, this.path)
     await verifyEnvironment(resolved, context.subprocess, lifetime).catch((error: unknown) => {
       this.restore()
       machineProblem(error)

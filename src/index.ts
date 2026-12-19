@@ -1,6 +1,7 @@
 /** Main plugin entry: mounts the Runtime and provides its restart callback for deployment account changes. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
+import { Projects } from './app/projects.ts'
 import { Runtime } from './app/runtime.ts'
 import { Config, machineOf, type DeploymentConfig } from './deployment.ts'
 
@@ -17,6 +18,13 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
   // TODO: drop the read once DSH's settings service rereads an entry whose plugin becomes active again.
   const restart = (): void => {
     ctx.fiber.restart().then(() => { ctx.get('settings')?.describe() }).catch((error: unknown) => { ctx.logger.error('dsh-superagent restart failed: %s', String(error)) })
+  }
+  if (machine.multiProject) {
+    const projects = new Projects(ctx, machine, restart)
+    ctx.effect(() => async () => { await projects.stop() })
+    await projects.ready
+    ctx.logger.info('dsh-superagent local projects ready')
+    return
   }
   const runtime = new Runtime(ctx, machine, restart)
   ctx.effect(() => async () => { await runtime.stop() })

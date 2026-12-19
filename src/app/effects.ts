@@ -27,6 +27,8 @@ interface Handler<K extends EffectKind> {
   run: (payload: EffectPayloads[K], key: string) => Promise<void>
   /** How many may run at once now; 0 holds the kind, such as while processing is paused. */
   limit: () => number
+  /** Checked for each row because a start can give the next turn to another project. */
+  canStart?: () => boolean
   /** Initial and maximum retry backoff delays, in milliseconds. */
   retry: readonly [number, number]
   /** Effects run one at a time in queue order, and a failed one holds back later rows of the same kind. */
@@ -34,7 +36,7 @@ interface Handler<K extends EffectKind> {
   /** When true, repeated failures do not mark the effect kind's health entry as `error` (used when failures are already surfaced on a ticket). */
   quiet: boolean
 }
-type Options<K extends EffectKind> = Partial<Pick<Handler<K>, 'limit' | 'retry' | 'ordered' | 'quiet'>>
+type Options<K extends EffectKind> = Partial<Pick<Handler<K>, 'limit' | 'canStart' | 'retry' | 'ordered' | 'quiet'>>
 /** `seq` preserves the row's queue position; `generation` increments on payload updates so a running attempt does not delete a newer payload. */
 interface Row { key: string; value: string; seq: number; generation: number; attempts: number; due: number }
 type Task = { kind: EffectKind; key: string; done: Promise<void> }
@@ -68,7 +70,7 @@ export class Effects {
     if (this.handlers.has(kind)) throw new Error(`The ${kind} effects already have a handler`)
     this.health.set(kind, this.board.claim(kind))
     const { limit = () => 1, retry = [2000, 60_000], ordered = false, quiet = false } = options
-    this.handlers.set(kind, { run, limit: ordered ? () => Math.min(1, limit()) : limit, retry, ordered, quiet } as unknown as Handler<never>)
+    this.handlers.set(kind, { run, canStart: options.canStart, limit: ordered ? () => Math.min(1, limit()) : limit, retry, ordered, quiet } as unknown as Handler<never>)
     this.report(kind)
     this.kick()
   }
@@ -79,6 +81,13 @@ export class Effects {
   cancel(kind: EffectKind, key: string): void {
     this.store.db.prepare('DELETE FROM effect WHERE kind = ? AND key = ?').run(kind, key)
     this.store.afterCommit(() => { this.report(kind) })
+  }
+  /** A project only gets a turn in the shared queue when a launch can actually start. */
+  waitingLaunch(): boolean {
+    if (!this.started || this.stopped) return false
+    const active = new Set([...this.tasks].filter(task => task.kind === 'launch').map(task => task.key))
+    return this.store.db.prepare("SELECT key FROM effect WHERE kind='launch' AND due<=? LIMIT ?")
+      .all(this.now(), active.size + 1).some(row => !active.has(String(row.key)))
   }
   start(): void { this.started = true; this.kick() }
   kick(): void {
@@ -113,7 +122,7 @@ export class Effects {
         const ready = handler.ordered && running.size ? [] : rows.filter(row => row.due <= this.now() && !running.has(row.key))
         let room = ready.length ? handler.limit() - running.size : 0
         for (const row of ready) {
-          if (room-- <= 0) break
+          if (room-- <= 0 || handler.canStart && !handler.canStart()) break
           this.run(kind, handler, row)
         }
         if (this.broken.delete(kind)) this.report(kind)

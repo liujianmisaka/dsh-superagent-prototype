@@ -1,0 +1,96 @@
+# Local issues on Windows and Linux
+
+A local profile manages one trusted Git repository by default, or several in multi-project mode. The operator drafts issues in the web panel and explicitly sends work to the agent. Each new ticket uses a local branch in a separate worktree. GitHub, a remote and the gh CLI are optional. Model inference still uses the provider configured in DeepSeek Harness (DSH).
+
+## Windows quick start
+
+Use PowerShell 7, Git for Windows, a supported Node version (22.19+ in the 22 series or 24+), pnpm and DSH. The local startup check used Node 24.12 and DSH 0.2.2-alpha.2. Run these commands from this bundle checkout. Replace the repository path with the root of your target Git working tree. It needs at least one commit.
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+pwsh -File ./scripts/dsh-superagent.ps1 init -Repository 'D:\dev\my-project'
+pwsh -File ./scripts/dsh-superagent.ps1 start
+```
+
+The PowerShell launcher defaults to `~/.dsh-superagent` to keep SuperAgent separate from DeepSeek Desktop. It links this checkout under `profiles/superagent-local` and stores the database and worktrees under `state/superagent-local` within that home. Configure your model separately on first use.
+
+An explicit `DSH_HOME` takes precedence for both `init` and `start`. The launcher leaves existing profiles and data in `~/.dsh` untouched. To reopen an older installation in that directory, set `$env:DSH_HOME = "$HOME\.dsh"` in the terminal before starting. This opts back into the shared home. To use the isolated default, run the launcher in a terminal where `DSH_HOME` is unset.
+
+Use `-ProfileName` for a different profile, `-StateDir` for a new private directory outside the target repository, `-BaseRef` for a named branch or commit, and `-Port` to change the loopback port from 3082. Initialization refuses to replace an existing profile or state directory. For upgrades, rebuild and restart the existing profile.
+
+Start runs in the foreground. Open the URL printed by DSH, configure your model in DSH and select **Superagent → Issues**. Keep the URL private. Use Ctrl+C in the foreground console to stop. To check the live instance from a second terminal, run the following with the configured port.
+
+```powershell
+pwsh -File ./scripts/dsh-superagent.ps1 status -Port 3082
+```
+
+The existing Python and tmux service manager is for Linux. Windows uses the foreground launcher. For a Windows GitHub installation, follow [deployment](006-deployment.md) with a dedicated Windows user, the absolute path to that account's gh.exe and a PowerShell prepare command using `$env:DSH_SUPERAGENT_DIR`. Keep the authentication directory specific to the agent. Windows CLI wrappers are for PowerShell 7. Native programs invoked by absolute path can bypass them.
+
+## One instance with several local projects
+
+After building, use PowerShell 7 from the checkout. Run `init` once, then `start` whenever you want to reopen the profile.
+
+```powershell
+./scripts/dsh-superagent.ps1 init -MultiProject
+./scripts/dsh-superagent.ps1 start -MultiProject
+```
+
+This selects the separate `superagent-projects` profile. The default port is 3082. If another server is using it, stop that server or pass a different `-Port` at initialization. Use the URL printed at startup.
+
+On Linux, follow the manual profile steps below using a new profile name and replace the plugin configuration with the following. Keep the web server bound to loopback.
+
+```yaml
+- id: dsh-superagent
+  config:
+    stateDir: /home/me/.dsh-superagent/state/superagent-projects
+    multiProject: true
+```
+
+* On first launch, the server creates a Git repository with an empty initial commit under `<stateDir>/Default`. On Windows the default location is `$HOME\.dsh-superagent\state\superagent-projects\Default`. You can send a task straight away once your model is configured. The panel starts on Default.
+* Choose **Add project**, enter a unique name and the absolute root path of a trusted local Git working tree, then choose **Add and switch**. The repository needs a commit. The optional base revision defaults to `HEAD`. Registration checks the path and revision and leaves the checkout untouched. Existing projects reopen on startup. A missing checkout leaves its own project waiting for setup.
+* Use the selector to switch in the current tab. Other tabs and running tasks keep their project. Save an Issue draft before switching. Each project has its own issue numbers, policy, prompts, model selection, pause switch, worker limit, sessions and worktrees. Settings and history live in `<stateDir>/projects/<id>/orchestrator.sqlite`. Adding a checkout starts a new history. Existing single-project data stays in its original profile.
+* **Global worker limit** defaults to 3 and accepts 1–64. The selector shows each project's active and queued counts. A project also respects its own worker limit in **Settings → Execution**. Ready projects take turns starting queued work. Reservations, automatic retries and follow-up wakes share capacity. Reducing the limit lets current work finish. The limit applies to scheduled Workers. It does not limit the main orchestrators, manual DSH chat activity or model requests.
+* Projects share one OS account, DSH provider configuration, deployment limits and worker PATH. Blocked command names are saved per project and combined for the process. Only group repositories that can safely share this access. Back up the entire state directory, including `projects.sqlite`, and each external repository.
+* API requests without a project header use Default. To target another project, send `x-orchestrator-project` with its stable ID from `GET /orchestrator/api/state` alongside the existing management header. Unknown IDs are rejected. Register with `POST /orchestrator/api/projects` and a JSON object containing `name`, `path` and optionally `ref`. Change the global limit with `PUT /orchestrator/api/projects/limit` and `{"limit": 3}`.
+
+## Manual profile setup on Linux or Windows
+
+Build the bundle, create a **new** DSH web profile and link this checkout as described in [deployment](006-deployment.md). The profile creation command with `--from-default-profile` overwrites existing profiles. Use a fresh name and a dedicated state directory for each checkout. Example for a new Linux installation:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+dsh --profile superagent-local --from-default-profile web --dump-config >/dev/null
+dsh plugin --profile superagent-local add "link:$PWD"
+```
+
+Set the profile's `cordis.patch.yml` to the following, using absolute paths appropriate to the host.
+
+```yaml
+- id: webserver
+  config:
+    host: 127.0.0.1
+    port: 3082
+- id: dsh-superagent
+  config:
+    stateDir: /home/me/.dsh/state/my-project
+    localRepository: /home/me/src/my-project
+    localRef: HEAD
+```
+
+Run `dsh --profile superagent-local --no-open`. Omitting both `multiProject` and `localRepository` keeps the existing GitHub setup, account checks and PR flow. Never reuse a GitHub state directory for local work or point an existing local profile at a different checkout. The host checks the binding before resuming sessions.
+
+## Issue workflow
+
+1. Save a title and Markdown description. A draft or **Add comment** creates no trigger. Discussion is visible as context, including comments recorded without dispatch.
+2. Choose **Assign current issue** with an empty message to submit the current title and description. With text in the input, **Send to agent** submits that text as the instruction. Each explicit submission snapshots the Git base commit and passes through the existing policy and routing logic. The local source starts with `operator` allowed. Removing it disables dispatch. Pausing processing queues work.
+3. Open the linked ticket to inspect the session, retry or stop it. A new ticket starts from the submitted revision. Uncommitted files in the original working tree are excluded. An attached follow-up continues the ticket's existing worktree. The local mode uses its built-in worktree preparation.
+4. Review the worker's summary, branch, directory and recorded commit. For code changes the worker must commit before reporting ready. Expand the commit in the panel to view its diff or copy a Git command for the full patch. Analysis tasks may finish with an unchanged HEAD. Review and merge manually. Keep any worktree with unreviewed changes.
+5. Closing an issue blocks new dispatches and preserves comments and pending deliveries. It does not cancel existing tickets. Reopening creates no work until another explicit send.
+
+## Operational limits
+
+Use a trusted single-user machine and a dedicated OS account. DSH workers can execute commands under the host account. Worktrees, prompt instructions, PowerShell wrappers and loopback HTTP checks do not isolate them from other local files, networks or management operations. Use OS permissions to restrict access to the state directory. Avoid shared or network storage. Back up the state directory with DSH stopped, and back up the Git repository separately.
+
+The SQLite database gains additive tables only when local mode is selected. Local messages, idempotent requests and deliveries are stored with the existing ticket data. The local mode has no GitHub synchronization. A local profile still needs a usable provider and model before a real agent can process a request.

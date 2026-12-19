@@ -2,6 +2,7 @@
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { PromptConfig, Prompts } from './prompts.ts'
 import type { PromptsView, StateView, TicketPageView } from './http.ts'
+import type { IssueRequest, LocalIssues } from './issues.ts'
 import type { HistoryView } from './settings-history.ts'
 import type { OverviewView } from './views/overview.ts'
 import type { SettingsView } from './views/settings.ts'
@@ -18,6 +19,13 @@ interface Paged { offset?: number; limit?: number }
 type Delivery = 'injected' | 'pending'
 
 export interface Api {
+  'POST projects': { body: { name: string; path: string; ref: string }; response: { id: string } }
+  'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
+  'GET issues': { query: { q: string; state: string; offset: number }; response: ReturnType<LocalIssues['list']> }
+  'GET issues/:id/diff/:ticket/:head': { response: Awaited<ReturnType<LocalIssues['diff']>> }
+  'GET issues/:id': { query: { offset: number }; response: ReturnType<LocalIssues['detail']> }
+  'POST issues': { body: IssueRequest; response: { id: number } }
+  'POST issues/:id': { body: IssueRequest; response: { id: number } }
   'GET state': { response: StateView }
   'GET overview': { response: OverviewView }
   'GET search': { query: { q: string }; response: SearchView }
