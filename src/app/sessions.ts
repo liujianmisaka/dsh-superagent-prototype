@@ -23,6 +23,7 @@ import type { RegisterTool, Tool } from './tools/tool.ts'
 
 /** Host dependencies used by `Sessions`. */
 export interface SessionsHost {
+  manager?(): Context['skillManager'] | undefined
   /** DSH Cordis context: sessions, agents, persistence, and their events. */
   readonly context: Context
   readonly store: Pick<Store, 'tickets' | 'settings' | 'get' | 'set' | 'keys'>
@@ -150,6 +151,11 @@ export class Sessions {
     if ('error' in result) throw result.error
     const settings = this.host.store.settings()
     const workflow = this.bindings.get(result.agent)?.workflow ?? this.workflowFor(this.ticketOf(result.agent))
+    if (workflow?.locked?.length) {
+      const manager = this.host.manager?.()
+      if (!manager) throw new Error('Enable Skill Manager to resume this workflow')
+      await manager.loadSnapshot(workflow.locked[0]!.workspace, workflow.locked)
+    }
     await initializeRoleModel(ctx, result.agent, role === 'orchestrator' ? settings.eval.model : workflow ? workflow.model : settings.executor.model)
     await this.decorate(result.agent)
     ctx.permissionPresets.set(result.agent.session, 'danger-full-access')

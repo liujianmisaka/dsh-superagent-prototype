@@ -7,6 +7,7 @@ import type { ProjectContext } from './projects.ts'
 import { STAGES } from '../extensions.ts'
 import { ExtensionConflict, ExtensionError, parsePlugin, discoverPlugins } from './extensions.ts'
 import type { Commands } from '../infra/commands.ts'
+import { TemplateError } from './template-library.ts'
 import type { Workflows } from './workflows.ts'
 import { IssueConflict, type LocalIssues } from './issues.ts'
 import { z } from 'zod'
@@ -99,7 +100,7 @@ function failure(error: unknown): [number, Record<string, unknown>] {
     return [400, { error: `Invalid settings: ${issues.map(issue => issue.path).join(', ')}`, issues }]
   }
   if (error instanceof SetupError) return [400, { error: error.message, setup: error.problem }]
-  if (error instanceof ProjectError || error instanceof ExtensionError) return [400, { error: error.message }]
+  if (error instanceof TemplateError || error instanceof ProjectError || error instanceof ExtensionError) return [400, { error: error.message }]
   if (error instanceof RouteError) return [error.status, { error: error.message }]
   if (error instanceof UserError) return [error.missing ? 404 : 400, { error: error.message, code: error.code, values: error.values }]
   if (error instanceof ExtensionConflict || error instanceof IssueConflict || error instanceof SettingsConflict || error instanceof PromptConflict) return [409, { error: error.message }]
@@ -184,6 +185,8 @@ function routes(runtime: HttpHost): Routes {
   return {
     'POST projects': async ({ body }) => projects().add(await body()),
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
+    'GET workflows': () => workflows().library.view(),
+    'POST workflows': async ({ body }) => workflows().library.process(await body(1024 * 1024)),
     'GET issues/:id/workflow': ({ params, query }) => workflows().view(issueId.parse(params.id), query.run),
     'POST issues/:id/workflow': async ({ params, body }) => workflows().change(issueId.parse(params.id), await body(512 * 1024)),
     'GET issues': ({ query }) => issues().list(query.q ?? '', query.state ?? '', offset.parse(query.offset)),

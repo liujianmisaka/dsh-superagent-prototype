@@ -103,6 +103,7 @@ export class Projects {
     this.entries.set(id, { ...project, runtime })
     return runtime
   }
+  get templateDatabase(): DatabaseSync { return this.db }
   runtime(id: string): Runtime | undefined { return this.published.has(id) ? this.entries.get(id)?.runtime : undefined }
 
   /** Serialize registrations across browser tabs, including path canonicalization and duplicate checks. */

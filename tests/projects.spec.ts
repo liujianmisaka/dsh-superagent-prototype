@@ -113,3 +113,24 @@ it('shares a hard worker limit across independent dispatch queues and drains the
   await host.api('PUT', 'projects/limit', { limit: 1 })
   expect(host.projects!.view(id)).toMatchObject({ running: 2, limit: 1 })
 }, 30000)
+
+it('shares global resources, isolates project overrides and simulates without creating issues or tickets', async () => {
+  const other = String((await add()).body.id)
+  const get = async (id: string) => (await host.api('GET', 'workflows', undefined, id)).body
+  const initial = await get('default')
+  const source = JSON.stringify({ kind: 'Workflow', apiVersion: 2, id: 'team', extends: 'builtin:analysis@1', parallelism: 4 })
+  const publish = { kind: 'publish', generation: initial.generation, source, scope: 'global' }
+  expect((await host.api('POST', 'workflows', publish)).status).toBe(200)
+  expect((await host.api('POST', 'workflows', publish, other)).status).toBe(409)
+  const shared = await get(other)
+  expect(shared.templates).toContainEqual({ name: 'team', reference: 'global:team@1', scope: 'global' })
+  const custom = { ...publish, generation: shared.generation, scope: 'project',
+    source: 'apiVersion: 2\nkind: Workflow\nid: team\nextends: global:team@1\nparallelism: 1' }
+  expect((await host.api('POST', 'workflows', custom, other)).status).toBe(200)
+  const simulate = async (id: string) => host.api('POST', 'workflows', { kind: 'simulate', reference: 'team', source: '',
+    scope: 'project', generation: (await get(id)).generation }, id)
+  expect((await simulate('default')).body.plans).toMatchObject([{ parallelism: 4 }])
+  expect((await simulate(other)).body.plans).toMatchObject([{ parallelism: 1 }])
+  expect(host.projects!.runtime(other)!.store.threads.list()).toEqual([])
+  expect((await host.api('GET', 'issues', undefined, other)).body.items).toEqual([])
+}, 30000)

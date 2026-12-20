@@ -39,6 +39,7 @@ import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { Passes } from './passes.ts'
+import { TemplateLibrary } from './template-library.ts'
 import { Workflows } from './workflows.ts'
 import { LocalIssues, bindLocalStore } from './issues.ts'
 import type { ProjectContext } from './projects.ts'
@@ -127,7 +128,8 @@ export class Runtime extends Service implements SourceHost {
       const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, context: ctx,
         promptVersion: id => this.sessions.promptVersion(id), mayRead: (id, revision) => this.sessions.mayRead(id, revision),
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
-      const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
+      let skillManager: Context['skillManager'] | undefined
+      const sessions = this.sessions = new Sessions({ context: ctx, manager: () => skillManager, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
         closing: () => this.closing(), environment,
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) })
@@ -182,12 +184,19 @@ export class Runtime extends Service implements SourceHost {
           scope: project ? masterId : undefined, engine, enabled: () => setup.configured() && !this.closing() && !!sources.instance('local')?.enabled,
           requestPass: () => passes.request(),
         })
-        this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request())
+        const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager)
+        this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request(), library)
         this.disposers.push(sources.register(this.issues.kind()))
         // The peer plugin is optional and may be enabled after this project has started.
         const path = machine.localRepository
         const registration = ctx.inject(['skillManager'], scope => {
+          skillManager = scope.skillManager
+          scope.effect(() => () => { skillManager = undefined })
           scope.effect(() => scope.skillManager.registerWorkspace({
+            lockedSkills: id => {
+              const ticket = ticketOfSession(id)
+              return !this.closing() && ticket ? store.get(KV.workflows.binding(ticket))?.locked : undefined
+            },
             title: project?.name ?? path, path, stateDir: machine.stateDir,
             ownsSession: id => {
               if (this.closing()) return false

@@ -3,6 +3,7 @@ export interface Workspace { id: string; title: string; path: string }
 export interface Registration {
   title: string; path: string; stateDir?: string
   ownsSession?(id: string): boolean
+  lockedSkills?(id: string): LockedSkill[] | undefined
 }
 export interface Metadata {
   name: string; description: string; version?: string; files: number; bytes: number; hash: string

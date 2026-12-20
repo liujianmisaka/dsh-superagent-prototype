@@ -298,6 +298,8 @@ const ticketOf = (id: string) =>
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
+  'GET workflows': { answer: () => ({ generation: '0.0.-1', templates: [], resources: [], connected: false, skills: [] }) },
+  'POST workflows': { body: true, answer: () => ({ generation: '0.0.-1', resources: [], plans: [], warnings: [], simulations: [] }) },
   'GET issues/:id/workflow': { query: ['run'], answer: () => server.workflow ?? refuse(404, 'Workflow not found') },
   'POST issues/:id/workflow': { body: true, answer: () => ({ ok: true }) },
   'GET issues': { query: ['q', 'state', 'offset'], answer: () => ({ items: [], more: false }) },

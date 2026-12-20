@@ -181,3 +181,53 @@ it('freezes project templates and role skills, gates dispatch and blocks rejecte
   expect(view().nodes[1]!.attempts).toHaveLength(2)
   await control('cancel')
 }, 60000)
+
+it('runs static design, an approved restricted runtime DAG and a static review and gate with the original v2 definition', async () => {
+  const library = host.runtime.workflows!.library
+  const source = `apiVersion: 2
+kind: Workflow
+id: restricted
+extends: builtin:standard-feature@1
+patches:
+  - op: replace
+    target: build
+    step:
+      id: build
+      type: task-graph
+      role: architect
+      allowRoles: [developer]
+      maxTasks: 2
+      writes: [a.txt, b.txt]
+      input: {design: {from: spec, contract: analysis.v1}}
+      instructions: Implement both files
+`
+  const publish = (source: string) => library.process({ kind: 'publish', generation: library.generation(), scope: 'project', source })
+  await publish(source)
+  const launch = { kind: 'launch', reference: 'project:restricted@1', generation: library.generation(), requestId: randomUUID(), issueRevision: 1 }
+  await change(launch)
+  expect(view().state).toBe('approval')
+  expect(host.runtime.store.threads.list()).toHaveLength(0)
+  await publish(source.replace('a.txt, b.txt', 'different'))
+  await control('confirm')
+  await report('spec--design', { summary: 'two files', recommendations: [] })
+  const input = (id: string) => host.runtime.store.get(KV.workflows.binding(ticket(id)))!.input
+  expect(input('build').inputs).toMatchObject({ design: { summary: 'two files' } })
+  await expect(report('build', { tasks: [code('outside', 'other')] })).rejects.toThrow(/scope/)
+  const tasks = [code('a', 'a.txt'), code('b', 'b.txt')]
+  await report('build', { tasks })
+  expect(view().state).toBe('approval')
+  expect((await post({ kind: 'approve', tasks: [code('outside', 'other')], runId: view().id, revision: view().revision })).status).toBe(400)
+  await control('approve', { tasks })
+  expect(input('build--a').inputs).toMatchObject({ design: { summary: 'two files' } })
+  commit(directory('build--a'), 'a.txt')
+  commit(directory('build--b'), 'b.txt')
+  await report('build--a', output)
+  expect(view().nodes.find(n => n.id === 'review')!.state).toBe('queued')
+  await report('build--b', output)
+  expect(input('review').upstream.map(item => item.id)).toEqual(['build--a', 'build--b'])
+  await report('review', { summary: 'ok', verdict: 'approve', findings: [] })
+  expect(view().checkpoint).toBe('delivery')
+  await control('confirm')
+  expect(view().state).toBe('completed')
+  expect(view().definition?.sources).toContain('Workflow project:restricted@1')
+}, 60000)

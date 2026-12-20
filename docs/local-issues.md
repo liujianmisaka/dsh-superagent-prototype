@@ -139,6 +139,8 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 
 ## Smart workflows
 
+Use the **Workflows** tab for [v2 roles, contracts, reusable modules, versioning and simulations](workflow-templates.md). The existing v1 editor and saved plans below remain available.
+
 Open **Issues → an existing local issue → Smart workflow**. This is optional in both single-project and multi-project local profiles. The existing **Assign current issue** action still routes an ordinary ticket. GitHub and Feishu routing stay separate.
 
 1. Select the default Feature template or **Edit template and roles**. The JSON editor starts with a complete example. Change its `id` to save a new project template. Saving a template does not start work.

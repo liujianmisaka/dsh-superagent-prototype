@@ -24,7 +24,13 @@ export function provider(library: SkillLibrary, session?: string): SkillProvider
     async list({ cwd, host }) {
       if (host !== undefined) return []
       const workspace = library.workspaceFor(cwd, session)
-      return library.selection(workspace).map(({ name, enabled, metadata, id, revision, directory }) => ({
+      const locked = library.lockedFor(session)
+      const live = library.selection(workspace)
+      const selection = locked ? [
+        ...(await library.loadSnapshot(workspace, locked)).map(s => ({ ...s, enabled: true })),
+        ...live.filter(s => !locked.some(l => l.name === s.name)).map(s => ({ ...s, enabled: false })),
+      ] : live
+      return selection.map(({ name, enabled, metadata, id, revision, directory }) => ({
         name, description: enabled ? metadata.description : 'Disabled in Skill Manager',
         provider: key, source: 'runtime', rank: -1000, locator: { workspace, id, revision },
         ...(enabled ? { resourceBase: { kind: 'directory' as const, path: directory } } : {}),
@@ -35,6 +41,14 @@ export function provider(library: SkillLibrary, session?: string): SkillProvider
       if (host !== undefined || !candidate.invocation.modelInvocable && !candidate.invocation.userInvocable) return
       const { workspace, id, revision } = candidate.locator as { workspace: string; id: string; revision: number }
       if (library.workspaceFor(cwd, session) !== workspace) return
+      const locked = library.lockedFor(session)
+      if (locked) {
+        const pin = locked.find(item => item.id === id && item.revision === revision)
+        if (!pin) return
+        const [skill] = await library.loadSnapshot(workspace, [pin])
+        return { name: candidate.name, description: candidate.description, invocation: candidate.invocation, source: candidate.source,
+          provider: key, resourceBase: candidate.resourceBase, content: skill!.content }
+      }
       const selected = library.selection(workspace).find(item => item.id === id)
       if (!selected?.enabled || selected.revision !== revision) return
       const skill = (await library.resolve(workspace, [{ id }]))[0]!

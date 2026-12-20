@@ -10,11 +10,11 @@ const role = z.strictObject({
   id, instructions: description, access: z.enum(['read', 'write']),
   skills: z.array(z.enum(STAGES)).min(1).max(STAGES.length), model: RoleModelSchema.optional(),
 })
-const path = z.string().min(1).max(240).refine(value => value === '*' ||
+export const writePath = z.string().min(1).max(240).refine(value => value === '*' ||
   value.split('/').every(p => !!p && !/[. ]$|^ |^\.git$|[\\:*?"<>|\x00-\x1f]/i.test(p)), 'Use a repository-relative path or *')
 const task = z.strictObject({
   id, role: id, title, contract: z.enum(['analysis.v1', 'code.v1', 'review.v1']),
-  dependsOn: z.array(id).max(16), writes: z.array(path).max(24), acceptance: z.array(description).min(1).max(8),
+  dependsOn: z.array(id).max(16), writes: z.array(writePath).max(24), acceptance: z.array(description).min(1).max(8),
 })
 export type Task = z.infer<typeof task>
 export type Role = z.infer<typeof role>
@@ -50,7 +50,7 @@ export const templateSchema = z.strictObject({
   if (message) ctx.addIssue({ code: 'custom', message })
 })
 export type Template = z.infer<typeof templateSchema>
-export function planSchema(template: Template) {
+export function planSchema(template: Pick<Template, 'roles'>) {
   return z.strictObject({ tasks }).superRefine((plan, ctx) => {
     const message = checkGraph(template.roles, plan.tasks)
     if (message) ctx.addIssue({ code: 'custom', message })
@@ -96,10 +96,12 @@ export const defaultTemplate: Template = {
 const revision = z.number().int().nonnegative()
 const run = { runId: z.string().uuid(), revision }
 export const workflowAction = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('launch'), requestId: z.string().uuid(), reference: z.string().regex(/^(?:builtin|global|project):[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$/), generation: z.string().max(80), issueRevision: revision }),
+  z.strictObject({ kind: z.literal('confirm'), ...run }),
   z.strictObject({ kind: z.literal('save'), revision, template: templateSchema }),
   z.strictObject({ kind: z.literal('start'), requestId: z.string().uuid(), templateId: id, revision, issueRevision: revision, auto: z.boolean() }),
   z.strictObject({ kind: z.literal('approve'), ...run, tasks }),
   z.strictObject({ kind: z.enum(['pause', 'resume', 'cancel']), ...run }),
-  z.strictObject({ kind: z.literal('retry'), ...run, node: id }),
+  z.strictObject({ kind: z.literal('retry'), ...run, node: z.string().max(180) }),
 ])
 export type WorkflowAction = z.infer<typeof workflowAction>

@@ -32,7 +32,7 @@ it('adds a project, scopes panel requests to it and switches back to Default', a
 })
 it('edits project workflow templates and requests planning only on explicit action', async () => {
   server.setup.local = true
-  server.workflow = { templates: [{ template: defaultTemplate, revision: 0 }], history: [], run: undefined }
+  server.workflow = { library: { generation: '0.0.-1', templates: [] }, templates: [{ template: defaultTemplate, revision: 0 }], history: [], run: undefined }
   await mount()
   await click(zh['tab.issues'])
   await click(zh['issues.create'])
@@ -62,4 +62,15 @@ it('saves a draft separately from commenting and dispatching', async () => {
   await click(zh['issues.comment'])
   await click(zh['issues.assign'])
   expect(changes().map(r => r.body)).toMatchObject([{ action: { kind: 'comment', text: 'Note' } }, { action: { kind: 'send', text: '', revision: 1 } }])
+})
+
+it('simulates a template from the local workflow library without creating an issue or ticket', async () => {
+  server.setup.local = true
+  await mount()
+  await click(zh['tab.workflows'])
+  expect(text()).toContain(zh['workflow.library'])
+  await click('模拟执行')
+  expect(server.requests.filter(r => r.body).map(r => r.body)).toMatchObject([
+    { kind: 'simulate', scope: 'project', generation: '0.0.-1', source: expect.stringContaining('standard-feature') },
+  ])
 })

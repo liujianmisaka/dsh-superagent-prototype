@@ -69,6 +69,11 @@ export class SkillLibrary implements SkillManagerService {
     }
     return [...result.values()]
   }
+  lockedFor(session?: string) {
+    if (session) for (const project of this.projects) {
+      if (project.ownsSession?.(session)) return project.lockedSkills?.(session)
+    }
+  }
   workspaceFor(cwd?: string, session?: string) {
     if (session) {
       for (const project of this.projects) if (project.ownsSession?.(session)) return workspaceId(project.path)
