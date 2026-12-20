@@ -17,6 +17,7 @@ import { initializeRoleModel } from './role-models.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
 import type { Store } from './store.ts'
+import { managementTool } from './tools/workflows.ts'
 import type { WorkflowBinding } from './workflows.ts'
 import { KV } from '../kv.ts'
 import type { RegisterTool, Tool } from './tools/tool.ts'
@@ -220,7 +221,14 @@ export class Sessions {
           const image = value && typeof value === 'object' && 'image' in value ? (value as { image: never }).image : undefined
           return image ? [text, { type: 'image' as const, attachment: image }] : [text]
         } },
-        execute: (args, execution) => execute(schema.parse(args), execution.signal) }))
+        execute: async (args, execution) => {
+          if (managementTool(name)) {
+            if (agent.id !== this.host.masterId || execution.agent?.id !== agent.id ||
+                this.bindings.get(agent) !== binding || this.host.closing()) throw new Error('Management tools require the active project main agent')
+            execution.signal.throwIfAborted()
+          }
+          return execute(schema.parse(args), execution.signal)
+        } }))
     }
   }
   /** Returns `sessionId`'s active model-budget retry state (`{ model_retry }`) for status listings, or `{}` when not waiting on one. */
@@ -305,6 +313,7 @@ export class Sessions {
     const tools = readOnly ? ['read', 'read_image', 'glob', 'grep', 'skill'] : WORK_TOOLS
     const allow = tools.filter(name => agent.ctx.tools.get(name, parent))
     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(execution => {
+      if (managementTool(execution.name)) return 'Only the project main agent can manage workflows and query the skill library'
       if (workflow && execution.name.startsWith('orchestrator_') && !['orchestrator_read', 'orchestrator_report'].includes(execution.name))
         return 'Workflow tickets only read stage resources and report results'
       if (readOnly && ![...tools, 'orchestrator_read', 'orchestrator_report'].includes(execution.name))

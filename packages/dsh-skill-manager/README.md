@@ -54,3 +54,7 @@ The authenticated Web endpoint is `/skill-manager/api`. It requires a same-origi
 Select **Declarative plugins** and a registered SuperAgent project. Import a YAML or JSON manifest or a standalone SKILL.md into the draft. For local projects you can also scan tracked manifests at the configured Git revision. Check the instructions, enable the plugin, and save. Loading an older plugin list changes the draft until saved.
 
 The plugin owns validation, discovery, and the append-only `plugin_version` table in its registry. Each project has an independent revision counter keyed by its canonical state directory. A host registers the project with `registerPluginProject` and reads enabled instructions with `activePlugins`. Project guidance, ordinary skill packages, and workflow templates are versioned separately.
+
+## Read-only model integration
+
+`querySkills(workspace)` returns project-effective summaries with version numbers, visibility and invocation flags. `readSkill(workspace, { id, revision? })` verifies enablement, model invocation and package integrity, returning name, ID, revision and content. Neither query returns package paths, project policies or file inventories. SuperAgent binds the workspace to the main session and exposes these operations through `skill_list` and `skill_read`. Model queries cannot scan or change the library.

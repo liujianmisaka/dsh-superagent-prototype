@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { SkillLibrary } from '../packages/dsh-skill-manager/src/library.ts'
 import { Config, machineOf } from '../src/deployment.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 import { gitEnv } from './fixtures/git.ts'
@@ -134,3 +135,46 @@ it('shares global resources, isolates project overrides and simulates without cr
   expect(host.projects!.runtime(other)!.store.threads.list()).toEqual([])
   expect((await host.api('GET', 'issues', undefined, other)).body.items).toEqual([])
 }, 30000)
+
+it('binds drafts and skill queries to the owning main agent and shares only published global templates', async () => {
+  const id = String((await add()).body.id)
+  const second = host.projects!.runtime(id)!
+  const a = (name: string, args: object = {}) => host.runTool(host.runtime.masterId, name, args)
+  const b = (name: string, args: object = {}) => host.runTool(second.masterId, name, args)
+  expect(await a('skill_list')).toMatchObject({ connected: false, total: 9 })
+  expect(await a('skill_read', { kind: 'stage', id: 'review' })).toMatchObject({ text: expect.stringContaining('Review the actual diff') })
+  const manager = new SkillLibrary(join(root, 'catalog'), () => [], root)
+  try {
+    host.ctx.provide('skillManager', manager)
+    await vi.waitFor(() => expect(manager.spaces()).toHaveLength(2))
+    const workspace = manager.spaces().find(w => w.title === 'App')!.id
+    const path = join(repo, '.agents/skills/team-test')
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, 'SKILL.md'), '---\nname: team-test\ndescription: Check tests\n---\nPrivate guidance')
+    const token = (await manager.discover(workspace)).items[0]!.token
+    const adopted = await manager.change(0, { kind: 'adopt', token, global: false })
+    const skill = { id: adopted.entries[0]!.id, kind: 'managed' }
+    await expect(b('skill_read', skill)).rejects.toThrow(/disabled/)
+    await manager.change(adopted.generation, { kind: 'configure', id: skill.id, workspace, mode: 'on', pin: null })
+    expect(await b('skill_list', { kind: 'managed' })).toMatchObject({ connected: true, total: 1, items: [{ name: 'team-test', enabled: true }] })
+    const result = await b('skill_read', { ...skill, revision: 1 })
+    expect(result.text).toContain('Private guidance')
+    expect(JSON.stringify(result)).not.toContain('SKILL.md')
+    expect(await a('skill_list', { kind: 'managed' })).toMatchObject({ total: 0 })
+    await expect(a('skill_read', skill)).rejects.toThrow()
+    await expect(a('skill_read', { ...skill, workspace })).rejects.toThrow()
+    await expect(a('workflow_list', { project: id })).rejects.toThrow()
+    const { generation } = await b('workflow_list')
+    const source = JSON.stringify({ apiVersion: 2, kind: 'Workflow', id: 'shared', extends: 'analysis' })
+    const draft = await b('workflow_save', { scope: 'global', source, generation })
+    const publish = { draftId: draft.draftId, scope: 'global', revision: 1, generation }
+    await expect(a('workflow_read', { draftId: draft.draftId })).rejects.toThrow(/Unknown draft/)
+    await expect(a('workflow_publish', publish)).rejects.toThrow(/Unknown draft/)
+    expect(await a('workflow_list', { query: 'shared' })).toMatchObject({ total: 0 })
+    await b('workflow_publish', publish)
+    expect(await a('workflow_list', { query: 'shared' })).toMatchObject({ items: [{ reference: 'global:shared@1' }] })
+  } finally {
+    await host.projects!.stop()
+    manager.close()
+  }
+}, 60000)

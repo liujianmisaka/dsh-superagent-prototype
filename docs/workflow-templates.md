@@ -111,3 +111,24 @@ Paste this JSON after publishing the example to the project. It inserts an appro
 - The three [base contracts](local-issues.md#smart-workflows) are `analysis.v1`, `review.v1` and `code.v1`. Custom contracts add required fields under `data` with types `string`, `strings` (array), `number` or `boolean`. Only code steps use write roles and require repository-relative write paths. A literal `*` covers the whole repository. Review verdict `changes_requested` blocks completion.
 - Roles may specify a model, project stage `skills`, and [Skill Manager](../packages/dsh-skill-manager/README.md) bindings under `managed`. Copy a skill name or ID from the current project and optionally pin its numeric `revision`. Missing or disabled required skills prevent launch. An optional missing skill produces a warning. Managed skills must allow model invocation. Only trusted skill content should be enabled.
 - IDs start with a lowercase letter, use lowercase letters, digits and single hyphens, and allow up to 40 characters. The compiler accepts up to 64 resources per submission, 12 inheritance levels, 8 nested modules, 64 static nodes and 128 nodes including potential dynamic tasks. Each graph allows 1–16 tasks. Both proposed and edited graphs must stay within the permitted roles and paths. Concurrent writes to overlapping paths are serialized. The normal project and global scheduler limits still apply.
+
+## Managing workflows from the main agent
+
+Open the local project's **main SuperAgent session**. A request such as “Create a project draft based on standard-feature, add a design approval and simulate it. Do not publish yet.” can be completed without access to the management HTTP API. Ask to publish the reviewed draft separately. For execution, specify the local issue number and the published revision. The main agent can request a plan but only the operator can approve the plan and subsequent task graphs in **Issues → Smart workflow**.
+
+| Native tool | Inputs and effect |
+|---|---|
+| `workflow_list` | List latest resources by scope. Filter by `kind`, `scope`, `query`. Set `history` for published revisions or `drafts` for saved working copies. Returns the catalog `generation`. |
+| `workflow_read` | Read a `reference` and optional `kind` (Workflow by default), or a project-local `draftId`. The text can be edited and passed to `workflow_save`. |
+| `workflow_save` | Save a full YAML or JSON `source` with `scope` and `generation`. To edit a working copy supply its `draftId` and current `revision`. This checks resource structure. |
+| `workflow_validate` | Check references, dependencies, contracts and available skills for a source, reference or draft ID plus revision. |
+| `workflow_simulate` | Same input with optional `samples` as JSON text. Inspect batches, gates and unresolved graphs. No tickets or model calls are created by simulation. |
+| `workflow_publish` | Revalidate and append new resource versions with the exact `draftId`, `revision`, `scope` and `generation`. Published versions appear in the panel. |
+| `workflow_status` | List local issues or pass `issueId` for current issue revision, progress, approvals and history. Use `runId` and `node` to inspect a past run or a result. |
+| `workflow_run` | Submit `issueId`, `issueRevision`, `generation` and an exact `reference` such as `project:checked-feature@1`. The pending plan reserves the issue until approved and completed, or cancelled. |
+| `skill_list` | Query project-effective guidance and visible Skill Manager entries. Filter by `kind` (`stage` or `managed`) and `query`. |
+| `skill_read` | Read by `kind` and `id`. Managed skills must be enabled and allow model invocation. An optional `revision` selects a stored package. |
+
+Lists and text results expose `next_offset` for pagination. Keep the same inputs and advance `offset` until it is null. Drafts are private to the current project, including drafts targeting the global library. Editing a published resource means saving its full updated definition with the same scope, kind and ID, then publishing a new revision. Working copies persist after publication. A stale draft must be reviewed against the latest resources and saved again with the current generation before republishing. Draft revision numbers and published resource revisions are separate.
+
+The host registers these tools on the project main agent only. Non-local profiles expose the two skill queries. Worker sessions keep their ticket-scoped inputs and report operations. No agent tool can approve a workflow. The main prompt instructs the agent to publish or request runs only on direct operator requests. Publication itself takes effect immediately and does not wait for the issue approval gate. Global publication affects other projects in this instance.

@@ -28,6 +28,11 @@ export type Mutation =
   | { kind: 'adopt'; token: string; global: boolean }
   | { kind: 'configure'; id: string; workspace: string; mode: Mode; pin: number | null }
   | { kind: 'delete' | 'restore'; id: string }
+/** Model-facing summaries deliberately omit host paths and other workspaces' policies. */
+export interface SkillSummary {
+  id: string; name: string; scope: 'global' | 'project'; description: string; enabled: boolean
+  modelInvocable: boolean; revision: number; versions: number[]
+}
 export interface SkillRef { id: string; revision?: number }
 export interface LockedSkill { id: string; revision: number; name: string; hash: string; workspace: string }
 export interface ManagedSkill extends LockedSkill { directory: string; content: string; metadata: Revision }
@@ -37,6 +42,8 @@ export interface SkillManagerService {
   registerWorkspace(workspace: Registration): () => void
   discover(scope: string): Promise<Scan>
   list(): Library
+  querySkills(workspace: string): SkillSummary[]
+  readSkill(workspace: string, binding: SkillRef): Promise<Pick<ManagedSkill, 'id' | 'name' | 'revision' | 'content'>>
   resolve(workspace: string, bindings: SkillRef[]): Promise<ManagedSkill[]>
   snapshot(workspace: string, bindings: SkillRef[]): Promise<LockedSkill[]>
   loadSnapshot(workspace: string, locked: LockedSkill[]): Promise<ManagedSkill[]>

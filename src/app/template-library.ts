@@ -1,4 +1,5 @@
 /** Versioned resource catalogs shared within a deployment, with per-project shadowing. */
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { builtins, compile, lookup, parseResources, referenceOf, simulate, type Compiled, type ResourceVersion } from '../workflow-template.ts'
@@ -13,6 +14,9 @@ const operation = z.strictObject({
 })
 export type LibraryRequest = z.infer<typeof operation>
 type Space = 'global' | 'project'
+export interface WorkflowDraft {
+  id: string; revision: number; scope: Space; generation: string; source: string; updated: string
+}
 
 /** Validation errors are safe for the editor to display. */
 export class TemplateError extends Error {}
@@ -39,27 +43,65 @@ export class TemplateLibrary {
     for (const db of new Set([project, global])) db.exec(`CREATE TABLE IF NOT EXISTS workflow_resource(
       scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY(scope,kind,id,revision))`)
+    project.exec(`CREATE TABLE IF NOT EXISTS workflow_draft(
+      id TEXT PRIMARY KEY, revision INTEGER NOT NULL, scope TEXT NOT NULL, generation TEXT NOT NULL,
+      source TEXT NOT NULL, updated TEXT NOT NULL, resources TEXT NOT NULL)`)
   }
-  private skills() {
+  drafts() {
+    return this.project.prepare('SELECT id,revision,scope,generation,updated,resources FROM workflow_draft ORDER BY updated DESC,id')
+      .all().map(row => ({
+        id: String(row.id), revision: Number(row.revision), scope: String(row.scope), generation: String(row.generation),
+        updated: String(row.updated), resources: JSON.parse(String(row.resources)) as { kind: string; id: string }[],
+      }))
+  }
+  draft(id: string, revision?: number) {
+    const row = this.project.prepare('SELECT id,revision,scope,generation,source,updated FROM workflow_draft WHERE id=?').get(id) as unknown as WorkflowDraft | undefined
+    if (!row) throw new TemplateError('Unknown draft')
+    if (revision !== undefined && row.revision !== revision) throw new IssueConflict('Draft changed. Read the current revision.')
+    return row
+  }
+  saveDraft(scope: Space, generation: string, source: string, draftId?: string, revision?: number) {
+    this.check(generation)
+    const resources = parseResources(source).map(({ kind, id }) => ({ kind, id }))
+    const updated = new Date().toISOString()
+    if (!draftId) {
+      if (revision !== undefined) throw new TemplateError('New drafts have no revision')
+      draftId = randomUUID()
+      this.project.prepare('INSERT INTO workflow_draft VALUES(?,1,?,?,?,?,?)')
+        .run(draftId, scope, generation, source, updated, JSON.stringify(resources))
+    } else {
+      if (revision === undefined) throw new TemplateError('Editing requires the current draft revision')
+      const saved = this.project.prepare(`UPDATE workflow_draft SET revision=revision+1,generation=?,source=?,updated=?,resources=?
+        WHERE id=? AND scope=? AND revision=?`).run(generation, source, updated, JSON.stringify(resources), draftId, scope, revision)
+      if (!saved.changes) throw new IssueConflict('Draft changed, unknown or in another scope')
+    }
+    return { draftId, revision: (revision ?? 0) + 1, scope, generation, updated, resources, published: false }
+  }
+  async publishDraft(id: string, revision: number, scope: Space, generation: string) {
+    const draft = this.draft(id, revision)
+    if (draft.scope !== scope || draft.generation !== generation) throw new IssueConflict('Review the draft scope and generation before publishing')
+    try {
+      return await this.apply({ kind: 'publish', source: draft.source, generation, scope }, () => this.draft(id, revision))
+    } catch (error) { throw rejection(error) }
+  }
+  skills() {
     const service = this.manager()
     const catalog = service?.list()
     const workspace = catalog?.workspaces.find(w => sameDirectory(w.path, this.repository))?.id
-    const entries = catalog?.entries.filter(e => !e.deleted && (!e.workspace || e.workspace === workspace)) ?? []
-    const skills = entries.filter(e => e.workspace || !entries.some(other => other.name === e.name && other.workspace))
-      .map(e => {
-        const policy = workspace && e.policies[workspace] || undefined
-        return { id: e.id, name: e.name, enabled: policy && policy.mode !== 'inherit' ? policy.mode === 'on' : e.enabled,
-          revision: policy?.pin ?? e.current, versions: e.history.map(h => h.revision) }
-      })
-    return { service, workspace, skills, generation: catalog?.generation ?? -1 }
+    const skills = service && workspace ? service.querySkills(workspace) : []
+    return { service, workspace, skills }
   }
   generation() {
     const count = (db: DatabaseSync, scope: Space) => db.prepare('SELECT max(rowid) AS n FROM workflow_resource WHERE scope=?').get(scope)!.n ?? 0
     return [count(this.global, 'global'), count(this.project, 'project'), this.manager()?.list().generation ?? -1, this.stageGeneration()].join('.')
   }
   private rows() { return [...history(this.project, 'project'), ...history(this.global, 'global'), ...builtins] }
+  resources(includeHistory = false) {
+    const rows = this.rows()
+    return includeHistory ? rows : latest(rows)
+  }
   options() {
-    return { generation: this.generation(), templates: latest(this.rows()).flatMap(v => v.resource.kind === 'Workflow'
+    return { generation: this.generation(), templates: this.resources().flatMap(v => v.resource.kind === 'Workflow'
       ? [{ reference: referenceOf(v), name: v.resource.name ?? v.resource.id, scope: v.scope }] : []) }
   }
   view() {
@@ -104,7 +146,7 @@ export class TemplateLibrary {
   async process(raw: unknown) {
     try { return await this.apply(operation.parse(raw)) } catch (error) { throw rejection(error) }
   }
-  private async apply({ kind, source, scope, generation, reference, samples }: LibraryRequest) {
+  private async apply({ kind, source, scope, generation, reference, samples }: LibraryRequest, beforePublish?: () => void) {
     this.check(generation)
     const rows = this.rows().filter(v => scope === 'project' || v.scope !== 'project')
     const additions = source.trim() ? parseResources(source).map(resource => {
@@ -138,6 +180,7 @@ export class TemplateLibrary {
     if (kind === 'simulate' && !plans.length) throw new TemplateError('Simulation requires a workflow')
     this.check(generation)
     if (kind === 'publish') {
+      beforePublish?.()
       const db = scope === 'global' ? this.global : this.project
       db.exec('SAVEPOINT publish_resources')
       try {

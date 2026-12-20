@@ -275,3 +275,91 @@ steps:
   expect(bound.skills.find(s => s.stage === 'documentation')!.content).toBe('Prepare release notes')
   expect(view().nodes.find(n => n.id === 'independent--design')!.moduleSkills).toBeUndefined()
 }, 60000)
+
+const main = async (name: string, args: object = {}) => {
+  const result = await host.runTool(host.runtime.masterId, name, args)
+  // SQLite rows have null prototypes. Normalize those while preserving undefined keys for the lossless JSON check.
+  expect(JSON.parse(JSON.stringify(result))).toStrictEqual(structuredClone(result))
+  return result
+}
+const draftSource = (parallelism: number) => `apiVersion: 2
+kind: Workflow
+id: ai-feature
+extends: builtin:standard-feature@1
+parallelism: ${parallelism}`
+
+it('lets the main agent revise, validate and publish a durable working draft without dispatch', async () => {
+  const { generation } = await main('workflow_list', { kind: 'Workflow' })
+  const draft = await main('workflow_save', { scope: 'project', generation, source: draftSource(3) })
+  expect(draft).toMatchObject({ revision: 1, published: false })
+  const draftId = draft.draftId
+  expect(await main('workflow_list', { query: 'ai-feature' })).toMatchObject({ total: 0 })
+  const dir = host.directory
+  await host.runtime.stop()
+  vi.restoreAllMocks()
+  host = await startRuntime(undefined, root, undefined, dir)
+  expect(await main('workflow_list', { drafts: true })).toMatchObject({ items: [{ draftId, revision: 1 }] })
+  const read = await main('workflow_read', { draftId, limit: 12 })
+  expect(read.next_offset).toBe(12)
+  expect(String(read.text) + (await main('workflow_read', { draftId, offset: 12 })).text).toBe(draftSource(3))
+  const update = { scope: 'project', generation, source: draftSource(2), draftId, revision: 1 }
+  const changed = await main('workflow_save', update)
+  expect(changed.revision).toBe(2)
+  await expect(main('workflow_save', update)).rejects.toThrow(/Draft/)
+  const publish = { draftId, generation, scope: 'project', revision: 2 }
+  await expect(main('workflow_publish', { ...publish, revision: 1 })).rejects.toThrow(/Draft/)
+  await expect(main('workflow_publish', { ...publish, scope: 'global' })).rejects.toThrow(/scope/)
+  expect(await main('workflow_validate', { draftId, revision: 2 })).toMatchObject({ valid: true, dispatched: false })
+  await expect(main('workflow_validate', { source: draftSource(0) })).rejects.toThrow()
+  await expect(main('workflow_validate', { reference: 'analysis', source: draftSource(2) })).rejects.toThrow()
+  const sim = await main('workflow_simulate', { draftId, revision: 2, limit: 8000,
+    samples: JSON.stringify({ build: { tasks: [code('a', 'a.txt')] } }) })
+  expect(sim.text).toContain('build--a')
+  expect(await main('workflow_status', { issueId: 1 })).toMatchObject({ runId: null })
+  expect(host.runtime.store.threads.list()).toHaveLength(0)
+  const published = await main('workflow_publish', publish)
+  expect(published.resources).toMatchObject([{ reference: 'project:ai-feature@1' }])
+  await expect(main('workflow_publish', publish)).rejects.toThrow(/changed/i)
+  const resource = await main('workflow_read', { reference: 'project:ai-feature@1' })
+  expect(JSON.parse(String(resource.text))).toMatchObject({ parallelism: 2 })
+  const next = await main('workflow_save', { scope: 'project', generation: published.generation, source: draftSource(1) })
+  await main('workflow_publish', { draftId: next.draftId, revision: 1, generation: next.generation, scope: 'project' })
+  expect(await main('workflow_list', { kind: 'Workflow', query: 'ai-feature', history: true, limit: 1 }))
+    .toMatchObject({ items: [{ reference: 'project:ai-feature@2' }], total: 2, next_offset: 1 })
+  expect(await main('workflow_list', { kind: 'Workflow', query: 'ai-feature' })).toMatchObject({ total: 1 })
+  expect(await main('workflow_read', { kind: 'Role', reference: 'developer' })).toMatchObject({ reference: 'builtin:developer@1' })
+  expect(host.runtime.store.threads.list()).toHaveLength(0)
+}, 60000)
+
+it('allows only a pending launch, protects both approval gates and denies worker or spoofed tool calls', async () => {
+  const { generation } = await main('workflow_list')
+  const tools = host.tools.get(host.runtime.masterId)!
+  const names = ['workflow_list', 'workflow_read', 'workflow_save', 'workflow_validate', 'workflow_simulate',
+    'workflow_publish', 'workflow_run', 'workflow_status', 'skill_list', 'skill_read']
+  expect(names.every(name => tools.has(name))).toBe(true)
+  expect(tools.has('workflow_approve')).toBe(false)
+  expect(await main('workflow_status')).toMatchObject({ items: [{ id: 1, revision: 1 }] })
+  const args = { issueId: 1, issueRevision: 1, reference: 'builtin:standard-feature@1', generation }
+  await expect(main('workflow_run', { ...args, kind: 'confirm' })).rejects.toThrow()
+  await expect(main('workflow_run', { ...args, issueRevision: 2 })).rejects.toThrow(/changed/)
+  const result = await main('workflow_run', args)
+  expect(result).toMatchObject({ approvalRequired: true, dispatched: false, state: 'approval' })
+  expect(await main('workflow_status', { issueId: 1 })).toMatchObject({ checkpoint: null, state: 'approval', completed: 0 })
+  expect(host.runtime.store.threads.list()).toHaveLength(0)
+  await expect(main('workflow_run', args)).rejects.toThrow()
+  await control('confirm')
+  const worker = 'worker-' + ticket('spec--design')
+  for (const name of names) {
+    await expect(host.runTool(worker, name, {})).rejects.toThrow(/not registered/)
+    await expect(tools.get(name)!.execute({}, { signal: new AbortController().signal, agent: { id: worker } })).rejects.toThrow(/main agent/)
+  }
+  await report('spec--design', { summary: 'approved design', recommendations: [] })
+  await report('build', { tasks: [code('file', 'a.txt')] })
+  expect(await main('workflow_status', { issueId: 1, runId: result.runId }))
+    .toMatchObject({ state: 'approval', checkpoint: 'build', approvalRequired: true })
+  expect((await main('workflow_status', { issueId: 1, node: 'spec--design' })).text).toContain('approved design')
+  await expect(main('workflow_run', { ...args, tasks: [] })).rejects.toThrow()
+  expect(view().nodes.some(n => n.id === 'build--file')).toBe(false)
+  await control('cancel')
+  expect(await main('workflow_status', { issueId: 1 })).toMatchObject({ state: 'cancelled' })
+}, 60000)

@@ -278,6 +278,23 @@ export class SkillLibrary implements SkillManagerService {
     if (metadata.hash !== rev.hash) throw new Error('Managed files have changed: ' + entry.name)
     return { name: entry.name, workspace, id: entry.id, hash: rev.hash, revision: rev.revision, directory, metadata: rev, content }
   }
+  querySkills(workspace: string) {
+    this.checkWorkspace(workspace)
+    const entries = new Map(this.catalog().entries.map(e => [e.id, e]))
+    return this.selection(workspace).flatMap(({ id, name, enabled, metadata, revision }) => {
+      const entry = entries.get(id)
+      if (!entry || entry.deleted) return []
+      return [{ id, name, enabled, revision, scope: entry.workspace ? 'project' as const : 'global' as const,
+        description: metadata.description, modelInvocable: metadata.modelInvocable,
+        versions: entry.history.map(h => h.revision) }]
+    })
+  }
+  async readSkill(workspace: string, binding: SkillRef) {
+    const [skill] = await this.resolve(workspace, [binding])
+    if (!skill?.metadata.modelInvocable) throw new Error('Skill forbids model invocation')
+    const { id, name, revision, content } = skill
+    return { id, name, revision, content }
+  }
   async resolve(workspace: string, bindings: SkillRef[]) {
     this.checkWorkspace(workspace)
     const { entries } = this.catalog()
