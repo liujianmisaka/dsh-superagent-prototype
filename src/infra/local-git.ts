@@ -13,14 +13,14 @@ function commit(value: unknown): string {
 }
 
 export async function localBase(commands: Commands): Promise<string> {
-  const { repository, localRef } = commands.deployment
-  return commit((await commands.git(['rev-parse', '--verify', '--end-of-options', `${localRef || 'HEAD'}^{commit}`], repository)).trim())
+  const { localRef } = commands.deployment
+  return commit((await commands.git(['rev-parse', '--verify', '--end-of-options', `${localRef || 'HEAD'}^{commit}`], commands.checkout)).trim())
 }
 
 /** Integrate validated deliveries without checking out a branch or changing the operator's index. */
 export async function integrateWorkflow(commands: Commands, runId: string, node: string, attempt: number,
   base: string, head: string, current: string, writes: string[]): Promise<string> {
-  const git = (...args: string[]) => commands.git(args, commands.deployment.repository)
+  const git = (...args: string[]) => commands.git(args, commands.checkout)
   commit(base)
   commit(head)
   commit(current)
@@ -45,10 +45,10 @@ export async function integrateWorkflow(commands: Commands, runId: string, node:
     let tree: string
     try {
       const index = commands.withGitIndex(join(temp, 'index'))
-      await index.git(['read-tree', '-i', '-m', base, current, head], commands.repository)
-      if (await index.git(['ls-files', '--unmerged'], commands.repository))
+      await index.git(['read-tree', '-i', '-m', base, current, head], commands.checkout)
+      if (await index.git(['ls-files', '--unmerged'], commands.checkout))
         throw new Error('Conflicting workflow deliveries. Retry from the latest integrated commit.')
-      tree = commit((await index.git(['write-tree'], commands.repository)).trim())
+      tree = commit((await index.git(['write-tree'], commands.checkout)).trim())
     } finally { await rm(temp, { recursive: true, force: true }) }
     result = commit((await git('-c', 'user.name=SuperAgent', '-c', 'user.email=workflow@localhost',
       'commit-tree', tree, '-p', current, '-p', head, '-m', 'Workflow ' + runId + ' / ' + node)).trim())
@@ -59,7 +59,7 @@ export async function integrateWorkflow(commands: Commands, runId: string, node:
 }
 
 export async function readLocalPath(commands: Commands, base: unknown, path: string, directory: boolean): Promise<string> {
-  const root = commands.deployment.repository
+  const root = commands.checkout
   const name = directory && (path === '.' || path === '/') ? '' : path
   if (/[:\\\0]/.test(name) || (name || !directory) && name.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Expected a repository-relative path')
   const object = `${commit(base ?? await localBase(commands))}:${name}`

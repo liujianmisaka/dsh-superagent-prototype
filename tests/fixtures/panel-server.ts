@@ -306,13 +306,20 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET issues/:id': { query: ['offset'], answer: () => server.issue ?? refuse(404, 'Issue not found') },
   'POST issues': { body: true, answer: ({ body: { action } }) => {
     if (!server.setup.local || action.kind !== 'create') return refuse(404, 'Local issues disabled')
-    server.issue = { issue: { id: 1, title: action.title, body: action.body, state: 'open', revision: 1, updated: '2026-01-01' },
+    server.issue = { thread: 'local', dispatch: 'idle', issue: { id: 1, title: action.title, body: action.body, state: 'open', revision: 1, updated: '2026-01-01' },
       messages: [], tickets: [], more: false, pending: false }
     return { id: 1 }
   } },
   'POST issues/:id': { body: true, answer: () => server.issue ? { id: server.issue.issue.id } : refuse(404, 'Local issues disabled') },
+  'POST projects/remove': { body: true, answer: ({ body }) => {
+    if (server.projects) server.projects.items = server.projects.items.filter(item => item.id !== body.id)
+    return body
+  } },
+  'POST projects/detect': { body: true, answer: ({ body }) => ({ repository: body.path === '/repo' ? 'org/demo' : null }) },
+  'POST projects/accounts': { body: true, answer: () => ({ id: 'account', login: 'test-agent' }) },
+  'PUT projects/source': { body: true, answer: () => ({ restartRequired: true }) },
   'POST projects': { body: true, answer: ({ body }) => {
-    server.projects?.items.push({ ...body, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
+    server.projects?.items.push({ ...body, github: body.github && { ...body.github, login: 'test-agent' }, restartRequired: false, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
     return { id: 'second' }
   } },
   'PUT projects/limit': { body: true, answer: ({ body }) => body },

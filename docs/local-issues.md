@@ -94,11 +94,36 @@ On Linux, follow the manual profile steps below using a new profile name and rep
 ```
 
 * On first launch, the server creates a Git repository with an empty initial commit under `<stateDir>/Default`. On Windows the default location is `$HOME\.dsh-superagent\state\superagent-projects\Default`. You can send a task straight away once your model is configured. The panel starts on Default.
-* Choose **Add project**, enter a unique name and the absolute root path of a trusted local Git working tree, then choose **Add and switch**. The repository needs a commit. The optional base revision defaults to `HEAD`. Registration checks the path and revision and leaves the checkout untouched. Existing projects reopen on startup. A missing checkout leaves its own project waiting for setup.
+* Choose **Add project**, enter the absolute root path of a trusted local Git working tree, then choose **Add and switch**. The repository needs a commit. The folder name becomes the display name. Open **Optional settings** to change it or override the base revision (default `HEAD`). Registration checks the path and revision and leaves the checkout untouched. Existing projects reopen on startup. A missing checkout leaves its own project waiting for setup.
 * Use the selector to switch in the current tab. Other tabs and running tasks keep their project. Save an Issue draft before switching. Each project has its own issue numbers, policy, prompts, model selection, pause switch, worker limit, sessions and worktrees. Settings and history live in `<stateDir>/projects/<id>/orchestrator.sqlite`. Adding a checkout starts a new history. Existing single-project data stays in its original profile.
 * **Global worker limit** defaults to 3 and accepts 1–64. The selector shows each project's active and queued counts. A project also respects its own worker limit in **Settings → Execution**. Ready projects take turns starting queued work. Reservations, automatic retries and follow-up wakes share capacity. Reducing the limit lets current work finish. The limit applies to scheduled Workers. It does not limit the main orchestrators, manual DSH chat activity or model requests.
 * Projects share one OS account, DSH provider configuration, deployment limits and worker PATH. Blocked command names are saved per project and combined for the process. Only group repositories that can safely share this access. Back up the entire state directory, including `projects.sqlite`, and each external repository.
 * Management requests require an authenticated Harness browser session. Requests without a project header use Default. To target another project, send `x-orchestrator-project` with its stable ID from `GET /orchestrator/api/state` alongside the existing management header. Unknown IDs are rejected. Register with `POST /orchestrator/api/projects` and a JSON object containing `name`, `path` and optionally `ref`. Change the global limit with `PUT /orchestrator/api/projects/limit` and `{"limit": 3}`.
+
+### Mixing local and GitHub Issues
+
+Start the existing multi-project profile after rebuilding. Skip initialization. **Default** and existing projects retain their local issues. You can keep one checkout local and use GitHub Issues in another.
+
+1. Sign in to GitHub.com with a trusted GitHub CLI installation. Give each account its own configuration directory. In a separate PowerShell window run the following for each account, changing the directory name.
+
+   ```powershell
+   $env:GH_CONFIG_DIR = Join-Path $HOME '.config/gh-superagent-bot'
+   gh auth login --hostname github.com
+   gh api user --jq .login
+   $env:GH_CONFIG_DIR
+   ```
+
+   On Linux, set `export GH_CONFIG_DIR="$HOME/.config/gh-superagent-bot"` before the same login and identity checks. Use a shell without token overrides. SuperAgent clears inherited GitHub token variables for managed requests.
+2. In **Superagent → GitHub accounts**, enter a label, the CLI executable and the absolute configuration directory. Verify the login. Credentials stay with the CLI. If a login expires, sign back in as the same user in the same directory and verify again. You can remove an account after unbinding its projects and restarting. Removal leaves the CLI login intact.
+3. In **Add project**, enter the local checkout path, choose **GitHub Issue** and confirm the account. SuperAgent reads the repository name from the local Git `origin` (GitHub.com HTTPS or SSH). If no `origin` exists, enter `owner/repo` manually. For an existing project choose **Configure source** without adding the checkout again. The account needs push permission. Multiple projects can use one account. A repository belongs to one project to keep issue histories distinct. Update your local base before starting work.
+4. Open **GitHub Issue**, select an issue or search by number, then choose **Dispatch task → Workflow**. Preview a template and approve the plan. Changes to the title, body or open state can invalidate a plan. Review results in the panel. Create or edit issues and post public comments on GitHub. Panel dispatch and workflow output stay local. Work runs in local worktrees without automatic push or pull request creation. For native mention handling, configure the project's GitHub source allowlist. Native replies use its bound account.
+5. To change an existing project's account or source, finish outstanding work, choose **Configure source**, save and restart the instance before sending new work. Dispatch for this project pauses until restart. Local data stays in `projects/<id>`, GitHub data in `github-projects/<id>` under the state directory. Each has its own settings, sessions, issues and run history. Switching back restores that source. To use a different GitHub repository, register a different checkout as a new project.
+
+If detection fails, use **Retry detection** or type `owner/repo`. An "Unknown operation" response after an upgrade usually means the server still runs the previous version. Restart SuperAgent, then refresh the browser. Saving still checks the selected account, repository and any existing origin.
+
+To unregister an idle project, select it and choose **Remove project** and confirm. Default stays registered. This releases the account and stops the project without deleting the checkout or databases. Register the same directory and source again to recover its history. The original GitHub repository identity stays reserved to protect issue history.
+
+The management API accepts `POST projects/remove` with the selected project header and matching `id`. Use `POST projects/detect` with `path` to read the local GitHub repository name. Use `POST projects/accounts` with `kind: "add"`, `name`, `cli` and `configDir`, or `kind: "check"` or `"remove"` with `id`. Pass `github: {accountId, repository}` when creating a project. Send `PUT projects/source` with that field or `github: null` and the target project header to change the binding.
 
 ## Manual profile setup on Linux or Windows
 
@@ -132,7 +157,7 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 ## Issue workflow
 
 1. Save a title and Markdown description. A draft or **Add comment** creates no trigger. Discussion is visible as context, including comments recorded without dispatch.
-2. Choose **Assign current issue** with an empty message to submit the current title and description. With text in the input, **Send to agent** submits that text as the instruction. Each explicit submission snapshots the Git base commit and passes through the existing policy and routing logic. The local source starts with `operator` allowed. Removing it disables dispatch. Pausing processing queues work.
+2. In **Dispatch task → Direct**, choose **Assign current issue** with an empty message to submit the current title and description. With text in the input, **Send to agent** submits that text as the instruction. Each explicit submission snapshots the Git base commit and passes through the existing policy and routing logic. The local source starts with `operator` allowed. Removing it disables dispatch. Pausing processing queues work.
 3. Open the linked ticket to inspect the session, retry or stop it. A new ticket starts from the submitted revision. Uncommitted files in the original working tree are excluded. An attached follow-up continues the ticket's existing worktree. The local mode uses its built-in worktree preparation.
 4. Review the worker's summary, branch, directory and recorded commit. For code changes the worker must commit before reporting ready. Expand the commit in the panel to view its diff or copy a Git command for the full patch. Analysis tasks may finish with an unchanged HEAD. Review and merge manually. Keep any worktree with unreviewed changes.
 5. Closing an issue blocks new dispatches and preserves comments and pending deliveries. It does not cancel existing tickets. For direct assignment, reopening creates no work until another explicit send. In an approved workflow, reopening allows queued nodes to resume.
@@ -141,9 +166,11 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 
 Use the **Workflows** tab for [v2 roles, contracts, reusable modules, versioning and simulations](workflow-templates.md). The existing v1 editor and saved plans below remain available.
 
-Open **Issues → an existing local issue → Smart workflow**. This is optional in both single-project and multi-project local profiles. The existing **Assign current issue** action still routes an ordinary ticket. GitHub and Feishu routing stay separate.
+Open a local or GitHub issue and choose **Dispatch task → Workflow**. Switching between Direct and Workflow preserves the additional instructions until you submit. The workflow captures these instructions separately from the issue body and passes them to the planner and each task. Previewing a plan reserves the issue for that workflow. Finish or cancel it before dispatching again. Pending direct requests and open tickets also prevent starting a workflow. An open direct ticket accepts new follow-up instructions. **Add comment** on a local issue saves a note without dispatching.
 
-1. Select the default Feature template or **Edit template and roles**. The JSON editor starts with a complete example. Change its `id` to save a new project template. Saving a template does not start work.
+GitHub descriptions support tables, task lists, code blocks, quotes and expandable details. Wide tables scroll within the description. Markdown image links open on demand to avoid background requests to third-party servers.
+
+1. Choose a published workflow and preview its plan, or select the v1 Feature template to use **Edit template and roles**. The JSON editor starts with a complete example. Change its `id` to save a new project template. Saving a template does not start work.
 2. Choose **Plan with an agent** for automatic decomposition in a read-only worker, or **Plan from template** to open the template tasks immediately. A real model is required for planning with an agent and for running tasks. Each issue can have one active run.
 3. Check the proposed task array, particularly the role, dependencies, acceptance criteria and write paths. Edit the array if needed and choose **Approve and run**. No implementation starts before this step. Issue edits and later changes to templates or skills apply to new runs. To change a running plan, cancel it and start another.
 4. Follow the node links to their executor sessions. **Execution snapshot** shows the original issue, template, skills, model defaults, prompt and policy revisions, approved tasks, attempts and commit IDs. Select earlier runs from the history menu.

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SkillLibrary } from '../packages/dsh-skill-manager/src/library.ts'
+import * as subprocess from '../src/infra/commands.ts'
 import { Config, machineOf } from '../src/deployment.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 import { gitEnv } from './fixtures/git.ts'
@@ -26,6 +27,41 @@ afterEach(async () => {
 const add = () => host.api('POST', 'projects', { name: 'App', path: repo })
 const create = (title: string, id?: string) => host.api('POST', 'issues',
   { requestId: 'same', action: { kind: 'create', title, body: 'Draft' } }, id)
+
+it('detects a checkout’s GitHub repository without registering it or disclosing origin credentials', async () => {
+  const detect = (path = repo) => host.api('POST', 'projects/detect', { path })
+  expect((await detect(root)).status).toBe(400)
+  expect((await detect()).body).toEqual({ repository: null })
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, 'remote', ...args], { env: gitEnv() })
+  git('add', 'origin', 'https://github.com/Team/Demo.git')
+  expect((await detect()).body).toEqual({ repository: 'Team/Demo' })
+  git('set-url', 'origin', 'git@github.com:Team/Demo.git')
+  expect((await detect()).body).toEqual({ repository: 'Team/Demo' })
+  git('set-url', 'origin', 'https://private-value@github.com/Team/Demo.git')
+  const denied = await detect()
+  expect(denied.status).toBe(400)
+  expect(JSON.stringify(denied.body)).not.toContain('private-value')
+  expect(host.projects!.view('default').items).toHaveLength(1)
+}, 30000)
+
+it('removes an idle project without losing its checkout or data, including across restarts', async () => {
+  const id = String((await add()).body.id)
+  await create('Keep this issue', id)
+  const remove = (project: string, target = project) => host.api('POST', 'projects/remove', { id: target }, project)
+  expect((await remove('default')).status).toBe(400)
+  expect((await remove(id, 'default')).status).toBe(400)
+  expect((await remove(id)).status).toBe(200)
+  expect(host.projects!.runtime(id)).toBeUndefined()
+  expect(existsSync(join(repo, '.git'))).toBe(true)
+  expect(await add()).toMatchObject({ status: 200, body: { id } })
+  expect((await host.api('GET', 'issues/1', undefined, id)).body.issue).toMatchObject({ title: 'Keep this issue' })
+  expect((await remove(id)).status).toBe(200)
+  await host.stop()
+  host = await startRuntime(undefined, repo, state)
+  expect(host.projects!.view('default').items).toHaveLength(1)
+  expect((await host.api('POST', 'projects', { path: repo, name: 'Restored' })).body.id).toBe(id)
+  expect((await host.api('GET', 'issues/1', undefined, id)).body.issue).toMatchObject({ title: 'Keep this issue' })
+}, 60000)
 
 it('creates Default once, validates projects and keeps per-project issues, settings and limits across restarts', async () => {
   expect(machineOf(Config({ stateDir: state, multiProject: true })).multiProject).toBe(true)
@@ -177,4 +213,140 @@ it('binds drafts and skill queries to the owning main agent and shares only publ
     await host.projects!.stop()
     manager.close()
   }
+}, 60000)
+
+function githubFixture() {
+  const issue = { number: 1, title: 'Remote work', body: 'Review source', updated_at: '2026-01-01T00:00:00Z',
+    html_url: 'https://github.com/org/demo/issues/1', state: 'open' }
+  const identity = { login: 'agent-one', id: 101 }
+  const remote = { id: 42, full_name: 'org/demo', permissions: { push: true } }
+  const calls: string[][] = []
+  const original = subprocess.runCommand
+  vi.spyOn(subprocess, 'runCommand').mockImplementation(async (program, args, environment, signal, cwd) => {
+    if (program !== process.execPath) return original(program, args, environment, signal, cwd)
+    const [api, path] = args
+    if (api !== 'api' || !path || !environment.GH_CONFIG_DIR || environment.GH_TOKEN || environment.GITHUB_TOKEN) throw Error('Unexpected command')
+    calls.push([environment.GH_CONFIG_DIR, ...args])
+    if (path === 'user') return JSON.stringify(environment.GH_CONFIG_DIR === state ? { id: 102, login: 'second' } : identity)
+    if (path === 'repos/org/demo') return JSON.stringify(remote)
+    if (path.startsWith('repos/org/demo/notifications?')) return 'HTTP/2 200 OK\r\n\r\n[]'
+    if (path.startsWith('repos/org/demo/issues?')) return JSON.stringify([issue, { ...issue, number: 2, pull_request: {} }])
+    if (path === 'repos/org/demo/issues/1') return JSON.stringify(issue)
+    if (path === 'repos/org/demo/issues/2') return JSON.stringify({ ...issue, number: 2, pull_request: {} })
+    throw Error('Unexpected path ' + path)
+  })
+  return { issue, identity, remote, calls }
+}
+const register = (name = 'first', configDir = root) => host.api('POST', 'projects/accounts',
+  { kind: 'add', name, cli: process.execPath, configDir })
+const target = (id: unknown) => ({ accountId: String(id), repository: 'org/demo' })
+const addRemote = (id: unknown) => host.api('POST', 'projects', { name: 'Remote', path: repo, github: target(id) })
+
+it('isolates CLI identities and issue snapshots, rejects invalid bindings and preserves source histories across restarts', async () => {
+  const { identity, remote, calls } = githubFixture()
+  const account = await register()
+  expect(account).toMatchObject({ status: 200, body: { login: 'agent-one' } })
+  const { id } = account.body
+  expect(await host.api('POST', 'projects/accounts', { kind: 'check', id }))
+    .toMatchObject({ status: 200, body: { id, login: 'agent-one' } })
+  expect((await register('duplicate')).status).toBe(400)
+  expect((await register('other', state)).body.login).toBe('second')
+  remote.permissions.push = false
+  expect((await addRemote(id)).status).toBe(400)
+  remote.permissions.push = true
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, 'remote', ...args], { env: gitEnv() })
+  git('add', 'origin', 'https://github.com/org/other.git')
+  expect((await addRemote(id)).status).toBe(400)
+  git('set-url', 'origin', 'git@github.com:org/demo.git')
+  const created = await addRemote(id)
+  expect(created.status).toBe(200)
+  const key = String(created.body.id)
+  const api = (path: string) => host.api('GET', path, undefined, key)
+  expect((await host.api('POST', 'projects/accounts', { kind: 'remove', id })).status).toBe(400)
+  expect((await create('Local')).status).toBe(200)
+  expect((await create('wrong', key)).status).toBe(409)
+  expect((await api('issues')).body.items).toEqual([expect.objectContaining({ id: 1, title: 'Remote work' })])
+  expect((await api('issues/2')).status).toBe(409)
+  expect((await api('issues/1')).body.issue).toMatchObject({ revision: 1, title: 'Remote work' })
+  expect((await host.api('GET', 'issues/1')).body.issue).toMatchObject({ title: 'Local' })
+  const catalog = (await api('state')).body.projects
+  expect(JSON.stringify(catalog)).not.toContain('configDir')
+  expect(catalog).toMatchObject({ items: [{ name: 'Default' }, { github: { accountId: id, repository: 'org/demo' } }] })
+  expect(calls.some(([dir, , path]) => dir === root && path?.startsWith('repos/org/demo/notifications'))).toBe(true)
+  const project = host.projects!.runtime(key)!
+  expect(project.sources.instance('github')?.enabled).toBe(true)
+  expect(host.runtime.sources.instance('github')).toBeUndefined()
+  expect((await host.api('PUT', 'settings/source:github', { value: { enabled: true, config: { cli: 'wrong' } }, revision: 0 }, key)).status).toBe(400)
+  remote.id++
+  const binding = host.projects!.accounts.load(key)!
+  await expect(host.projects!.accounts.run(binding, ['api', 'repos/org/demo/issues/1/comments', '--method', 'POST'],
+    new AbortController().signal)).rejects.toThrow(/repository identity changed/)
+  remote.id--
+  identity.id++
+  expect((await host.api('POST', 'projects/accounts', { kind: 'check', id })).status).toBe(400)
+  expect((await host.api('POST', 'issues/1/workflow', { kind: 'launch', requestId: crypto.randomUUID(),
+    issueRevision: 1, reference: 'builtin:analysis@1', generation: project.workflows!.library.generation() }, key)).body.error).toMatch(/login changed/)
+  identity.id--
+  expect((await host.api('PUT', 'projects/source', { github: null }, key)).body.restartRequired).toBe(true)
+  expect(project.issues!.enabled()).toBe(false)
+  expect(host.runtime.issues!.enabled()).toBe(true)
+  await host.stop()
+  host = await startRuntime(undefined, repo, state)
+  githubFixture()
+  expect((await api('issues')).body.items).toEqual([])
+  await create('Separate local', key)
+  const second = host.projects!.accounts.list().find(a => a.login === 'second')!
+  expect((await host.api('PUT', 'projects/source', { github: target(second.id) }, key)).status).toBe(200)
+  await host.stop()
+  const after = githubFixture()
+  host = await startRuntime(undefined, repo, state)
+  expect((await api('issues/1')).body.issue).toMatchObject({ title: 'Remote work', revision: 1 })
+  expect(after.calls.every(([dir]) => dir === state)).toBe(true)
+  expect((await host.api('POST', 'projects/accounts', { kind: 'remove', id })).status).toBe(200)
+}, 60000)
+
+it('uses one scheduler for approved GitHub and local plans, revalidates remote state and requires human approval', async () => {
+  const { issue } = githubFixture()
+  const key = String((await addRemote((await register()).body.id)).body.id)
+  const remote = host.projects!.runtime(key)!
+  await create('Local')
+  await host.api('PUT', 'projects/limit', { limit: 1 })
+  const launch = (project: string, issueRevision = 1) => host.api('POST', 'issues/1/workflow', {
+    kind: 'launch', reference: 'builtin:analysis@1', requestId: crypto.randomUUID(), issueRevision,
+    generation: host.projects!.runtime(project)!.workflows!.library.generation(),
+  }, project)
+  const control = (project: string, kind: string) => {
+    const run = host.projects!.runtime(project)!.workflows!.view(1).run!
+    return host.api('POST', 'issues/1/workflow', { kind, revision: run.revision, runId: run.id }, project)
+  }
+  const status = () => host.runTool(remote.masterId, 'workflow_status', { issueId: 1 })
+  expect(await status()).toMatchObject({ title: issue.title, runId: null })
+  expect((await launch(key)).status).toBe(200)
+  expect(await status()).toMatchObject({ state: 'approval', completed: 0 })
+  expect((await host.api('PUT', 'projects/source', { github: null }, key)).status).toBe(400)
+  expect((await host.api('POST', 'projects/remove', { id: key }, key)).status).toBe(400)
+  issue.body = 'Changed after planning'
+  expect((await control(key, 'confirm')).status).toBe(409)
+  await control(key, 'cancel')
+  expect((await launch(key)).status).toBe(409)
+  expect((await launch(key, 2)).status).toBe(200)
+  expect((await launch('default')).status).toBe(200)
+  expect(host.projects!.view(key).running).toBe(0)
+  await control('default', 'confirm')
+  await host.runtime.idle()
+  await control(key, 'confirm')
+  await remote.idle()
+  expect(host.projects!.view(key)).toMatchObject({ running: 1, queued: 1, items: [{ running: 1 }, { running: 0 }] })
+  const complete = async (id: string) => {
+    const runtime = host.projects!.runtime(id)!
+    const ticket = runtime.workflows!.view(1).run!.nodes[0]!.attempts[0]!.ticket
+    await vi.waitFor(() => expect(host.agents.has('worker-' + ticket)).toBe(true), { timeout: 10000 })
+    await host.runTool('worker-' + ticket, 'orchestrator_report', { state: 'ready',
+      summary: JSON.stringify({ summary: 'Reviewed', recommendations: [] }) })
+    await runtime.idle()
+  }
+  await complete('default')
+  await complete(key)
+  expect(await status()).toMatchObject({ state: 'completed', completed: 1 })
+  expect(host.projects!.view(key).running).toBe(0)
 }, 60000)

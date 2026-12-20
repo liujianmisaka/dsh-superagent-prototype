@@ -112,7 +112,7 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
     }),
     tool({
       name: 'workflow_run',
-      description: 'Submit a pinned published Workflow for a local issue. This reserves the issue and waits for operator approval in the panel. Use workflow_status for issueRevision and workflow_list for generation. ' + instruction,
+      description: 'Submit a pinned published Workflow for an issue. This reserves the issue and waits for operator approval in the panel. Use workflow_status for issueRevision and workflow_list for generation. ' + instruction,
       schema: z.strictObject({ issueId: revision, issueRevision: revision, reference: pinned, generation }),
       execute: async args => {
         await workflows.change(args.issueId, { kind: 'launch', requestId: randomUUID(), reference: args.reference,
@@ -123,14 +123,15 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
     }),
     tool({
       name: 'workflow_status',
-      description: 'List local issues, or pass issueId for its latest run, history and approval state. Select runId for a historical run and node for paginated results. Read-only.',
+      description: 'List issues, or pass issueId for its latest run, history and approval state. Select runId for a historical run and node for paginated results. Read-only.',
       schema: z.strictObject({ issueId: revision.optional(), runId: z.string().uuid().optional(), node: z.string().min(1).max(180).optional(), ...page }),
       execute: async args => {
         if (!args.issueId) {
           if (args.runId || args.node) throw new Error('Select an issueId first')
-          const result = issues.list('', '', args.offset)
+          const result = await issues.browse('', '', args.offset)
           return { items: result.items, next_offset: result.more ? args.offset + result.items.length : null }
         }
+        await issues.remote?.refresh(args.issueId)
         const { id, title, revision, state } = issues.issue(args.issueId)
         const { run, history } = workflows.view(id, args.runId)
         const issue = { issueId: id, title, issueRevision: revision, issueState: state }

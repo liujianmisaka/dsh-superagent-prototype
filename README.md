@@ -14,7 +14,9 @@ This checkout uses **DeepSeek Harness 0.3.0-rc.4** with Node.js `^24.22.3 || >=2
 
 To run without GitHub, use a dedicated DSH profile. Set `localRepository` for a single checkout or `multiProject: true` for a shared panel with **Default**, a project switcher and a global worker limit. On Windows, run `./scripts/dsh-superagent.ps1 init -MultiProject` and then `./scripts/dsh-superagent.ps1 start -MultiProject` after building. The **Issues** tab supports drafts, comments, explicit dispatch, history and review of local commits. The default deployment still uses GitHub.
 
-Open a local issue and choose **Smart workflow** to [configure roles, generate a task graph and approve execution](docs/local-issues.md#smart-workflows). Direct assignment remains available. The **Workflows** tab also lets you [compose and simulate versioned YAML or JSON templates](docs/workflow-templates.md). You can also [ask the main agent to design, publish and submit a plan for approval](docs/workflow-templates.md#managing-workflows-from-the-main-agent).
+In multi-project mode, [register GitHub accounts and choose the issue source per project](docs/local-issues.md#mixing-local-and-github-issues). Local and GitHub projects share the worker limit. Existing projects stay local until you change their source.
+
+Open a local issue or a GitHub Issue in a multi-project profile and choose **Dispatch task → Workflow** to [configure roles, generate a task graph and approve execution](docs/local-issues.md#smart-workflows). Direct assignment remains available. The **Workflows** tab also lets you [compose and simulate versioned YAML or JSON templates](docs/workflow-templates.md). You can also [ask the main agent to design, publish and submit a plan for approval](docs/workflow-templates.md#managing-workflows-from-the-main-agent).
 
 See [Windows and local issue setup](docs/local-issues.md) for the PowerShell launcher, Linux configuration and verification steps. For optional [trusted LAN access](docs/local-issues.md#trusted-lan-access), add `-Lan` on Windows or `--lan` on Linux.
 

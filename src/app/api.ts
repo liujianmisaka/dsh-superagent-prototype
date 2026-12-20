@@ -1,5 +1,6 @@
 /** Type-only management API contract between the web panel and host routes, imported by the panel without bundling host code. */
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { GithubTarget, AccountChange } from './github-accounts.ts'
 import type { WorkflowStages } from './stages.ts'
 import type { StageOverrides } from '../stages.ts'
 import type { PromptConfig, Prompts } from './prompts.ts'
@@ -24,7 +25,11 @@ interface Paged { offset?: number; limit?: number }
 type Delivery = 'injected' | 'pending'
 
 export interface Api {
-  'POST projects': { body: { name: string; path: string; ref: string }; response: { id: string } }
+  'POST projects/remove': { body: { id: string }; response: { id: string } }
+  'POST projects/detect': { body: { path: string }; response: { repository: string | null } }
+  'POST projects/accounts': { body: AccountChange; response: { id: string; login: string } }
+  'PUT projects/source': { body: { github: GithubTarget | null }; response: { restartRequired: boolean } }
+  'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget }; response: { id: string } }
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
   'GET workflows': { response: ReturnType<TemplateLibrary['view']> }
   'POST workflows': { body: LibraryRequest; response: Awaited<ReturnType<TemplateLibrary['process']>> }

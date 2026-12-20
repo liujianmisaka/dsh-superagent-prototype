@@ -180,15 +180,19 @@ function routes(runtime: HttpHost): Routes {
   }
   const issueId = z.coerce.number().int().positive()
   return {
+    'POST projects/remove': async ({ body }) => projects().remove(runtime.project!.id, await body()),
+    'POST projects/detect': async ({ body }) => projects().detect(await body()),
+    'POST projects/accounts': async ({ body }) => projects().changeAccount(await body()),
+    'PUT projects/source': async ({ body }) => projects().bind(runtime.project!.id, await body()),
     'POST projects': async ({ body }) => projects().add(await body()),
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
     'GET workflows': () => workflows().library.view(),
     'POST workflows': async ({ body }) => workflows().library.process(await body(1024 * 1024)),
     'GET issues/:id/workflow': ({ params, query }) => workflows().view(issueId.parse(params.id), query.run),
     'POST issues/:id/workflow': async ({ params, body }) => workflows().change(issueId.parse(params.id), await body(512 * 1024)),
-    'GET issues': ({ query }) => issues().list(query.q ?? '', query.state ?? '', offset.parse(query.offset)),
+    'GET issues': ({ query }) => issues().browse(query.q ?? '', query.state ?? '', offset.parse(query.offset)),
     'GET issues/:id/diff/:ticket/:head': ({ params }) => issues().diff(issueId.parse(params.id), params.ticket, params.head),
-    'GET issues/:id': ({ params, query }) => issues().detail(issueId.parse(params.id), offset.parse(query.offset)),
+    'GET issues/:id': ({ params, query }) => issues().read(issueId.parse(params.id), offset.parse(query.offset)),
     'POST issues': async ({ body }) => issues().change(undefined, await body()),
     'POST issues/:id': async ({ params, body }) => issues().change(issueId.parse(params.id), await body()),
     'GET state': () => stateView(runtime),

@@ -139,7 +139,7 @@ export async function startRuntime(seed?: (store: Store) => void, localRepositor
   const directory = restartDirectory ?? mkdtempSync(join(tmpdir(), 'orchestrator-host-'))
   const AGENT = join(directory, 'agent-gh'), BOT = join(directory, 'lark-bot')
   const repository = { default_branch: 'master', permissions: { push: true } }
-  vi.spyOn(Commands.prototype, 'gh').mockImplementation(async args => args[1] === 'user' ? { login: 'agent-bot' } : repository)
+  if (!localRepository) vi.spyOn(Commands.prototype, 'gh').mockImplementation(async args => args[1] === 'user' ? { login: 'agent-bot' } : repository)
   vi.spyOn(Commands.prototype, 'lark').mockResolvedValue({ users: [{ member_id: MEMBER, name: 'Alice' }], has_more: false })
   if (!localRepository) vi.spyOn(Commands.prototype, 'git').mockResolvedValue('')
   if (!localRepository) vi.spyOn(Commands.prototype, 'run').mockResolvedValue('{"ok":true,"data":{}}')

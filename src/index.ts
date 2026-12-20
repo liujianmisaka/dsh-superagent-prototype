@@ -23,7 +23,7 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
     const projects = new Projects(ctx, machine, restart)
     ctx.effect(() => async () => { await projects.stop() })
     await projects.ready
-    ctx.logger.info('dsh-superagent local projects ready')
+    ctx.logger.info('dsh-superagent projects ready')
     return
   }
   const runtime = new Runtime(ctx, machine, restart)

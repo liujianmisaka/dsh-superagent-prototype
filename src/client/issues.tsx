@@ -1,15 +1,16 @@
-/** Local issue management. Editing and commenting never dispatch a request. */
+/** Project issue management. Editing and commenting never dispatch a request. */
 import { useRef, useState } from 'react'
 import type { Issue, IssueRequest } from '../app/issues.ts'
 import { randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
-import { WorkflowPanel } from './workflows.tsx'
+import { DispatchPanel } from './workflows.tsx'
 import { MarkdownLite } from './widgets.tsx'
+import { GithubMarkdown } from './github-markdown.tsx'
 
-export function IssuesPage({ id }: { id?: string }) {
-  if (!id) return <IssueList />
-  return id === 'new' ? <Editor /> : <Detail id={id} />
+export function IssuesPage({ id, repository }: { id?: string; repository?: string }) {
+  if (!id || repository && id === 'new') return <IssueList repository={repository} />
+  return id === 'new' ? <Editor /> : <Detail id={id} repository={repository} />
 }
 
 function Paging({ offset, more, move }: { offset: number; more: boolean; move: (offset: number) => void }) {
@@ -20,7 +21,7 @@ function Paging({ offset, more, move }: { offset: number; more: boolean; move: (
   </div> : null
 }
 
-function IssueList() {
+function IssueList({ repository }: { repository?: string }) {
   const { t, call, navigate } = usePanel()
   const [state, filter] = useState(''), [q, search] = useState(''), [offset, move] = useState(0)
   const { data, error } = usePoll(() => call('GET issues', { query: { q, state, offset } }), [q, state, offset])
@@ -29,9 +30,12 @@ function IssueList() {
       {(['all', 'open', 'closed'] as const).map(key => <Button key={key} variant={(state || 'all') === key ? 'outline' : 'ghost'}
         onClick={() => { filter(key === 'all' ? '' : key); move(0) }}>{t(`issues.${key}`)}</Button>)}
       <Input type="search" value={q} placeholder={t('issues.search')} aria-label={t('issues.search')} onChange={event => { search(event.target.value); move(0) }} />
-      <Button variant="primary" onClick={() => navigate({ page: 'issues', id: 'new' })}>{t('issues.create')}</Button>
+      {repository ? <a target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
+        <Button variant="primary" onClick={() => navigate({ page: 'issues', id: 'new' })}>{t('issues.create')}</Button>}
     </div>
     {error && <p className="dt-error">{error.message}</p>}
+    {repository && <p className="dt-hint">{t('lang') === 'zh' ? '按编号搜索可直接读取 GitHub Issue。选择 Issue 可预览和审批工作流。编辑与评论请前往 GitHub。' :
+      'Search by number to open a GitHub issue. Select it to preview and approve workflows. Edit or comment on GitHub.'}</p>}
     {data?.items.map(issue => <div className="dt-row" key={issue.id}>
       <div className="dt-row-main">
         <div><Button onClick={() => navigate({ page: 'issues', id: String(issue.id) })}>#{issue.id} {issue.title}</Button></div>
@@ -85,14 +89,37 @@ function Diff({ id, ticket, head }: { id: string; ticket: string; head: string }
   </> : <Button disabled={load.busy} onClick={() => load.run()}>{t('issues.diff')}</Button>
 }
 
-function Detail({ id }: { id: string }) {
+function GithubDescription({ issue, repository }: { issue: Issue; repository: string }) {
+  const { t, navigate } = usePanel()
+  const url = 'https://github.com/' + repository + '/issues/' + issue.id
+  return <article className="dt-gh-issue">
+    <div className="dt-filters">
+      <Button onClick={() => navigate({ page: 'issues' }, true)}>← GitHub Issue</Button>
+      <a target="_blank" rel="noopener noreferrer" href={url}>{repository} ↗</a>
+    </div>
+    <h2>{issue.title} <span>#{issue.id}</span></h2>
+    <div className="dt-filters">
+      <span className="dt-gh-status" data-state={issue.state}>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <circle cx="8" cy="8" r="6.6" />
+          {issue.state === 'open' ? <circle cx="8" cy="8" r="1.6" fill="currentColor" /> : <path d="M4.5 8l2.3 2.3 4.6-4.6" />}
+        </svg>
+        {t(`issues.${issue.state}`)}
+      </span>
+      <span className="dt-hint">{t('lang') === 'zh' ? '更新于 ' : 'Updated '}<time dateTime={issue.updated}>{new Date(issue.updated).toLocaleString()}</time></span>
+    </div>
+    <GithubMarkdown text={issue.body} url={url} />
+  </article>
+}
+
+function Detail({ id, repository }: { id: string; repository?: string }) {
   const { t, call, navigate } = usePanel()
-  const [editing, edit] = useState(false), [text, write] = useState(''), [offset, move] = useState(0)
+  const [editing, edit] = useState(false), [offset, move] = useState(0)
   const { data, error, reload } = usePoll(() => call('GET issues/:id', { id, query: { offset } }), [id, offset], 3000)
   const change = useMutation(id)
   const { run, busy } = useAction(async (action: IssueRequest['action']) => {
     await change(action)
-    if (action.kind === 'comment' || action.kind === 'send') { write(''); move(0) }
+    if (action.kind === 'comment' || action.kind === 'send') move(0)
     await reload()
   })
   if (!data) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
@@ -102,21 +129,23 @@ function Detail({ id }: { id: string }) {
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
     <section className="dt-section">
-      <div className="dt-filters">
-        <Button onClick={() => navigate({ page: 'issues' }, true)}>← {t('tab.issues')}</Button>
-        <span className="dt-hint">{t(`issues.${state}`)}</span>
-        <Button disabled={busy} onClick={() => edit(true)}>{t('issues.edit')}</Button>
-        <Button disabled={busy} variant="outline" onClick={() => run({ kind: state === 'open' ? 'close' : 'reopen', revision })}>
-          {t(state === 'open' ? 'close' : 'issues.reopen')}</Button>
-      </div>
-      <h2 className="dt-title">#{id} {issue.title}</h2>
-      <MarkdownLite text={issue.body} />
+      {repository ? <GithubDescription issue={issue} repository={repository} /> : <>
+        <div className="dt-filters">
+          <Button onClick={() => navigate({ page: 'issues' }, true)}>← {t('tab.issues')}</Button>
+          <span className="dt-hint">{t(`issues.${state}`)}</span>
+          <Button disabled={busy} onClick={() => edit(true)}>{t('issues.edit')}</Button>
+          <Button disabled={busy} variant="outline" onClick={() => run({ kind: state === 'open' ? 'close' : 'reopen', revision })}>
+            {t(state === 'open' ? 'close' : 'issues.reopen')}</Button>
+        </div>
+        <h2 className="dt-title">#{id} {issue.title}</h2>
+        <MarkdownLite text={issue.body} />
+      </>}
       {(tickets.length > 0 || data.pending) && <div className="dt-filters">
-        <Button onClick={() => navigate({ page: 'trigger', id: 'local:' + id })}>{t('issues.thread')}</Button>
+        <Button onClick={() => navigate({ page: 'trigger', id: data.thread + ':' + id })}>{t('issues.thread')}</Button>
         <span className="dt-hint">{data.pending && t('issues.pending')} {t('issues.keep')}</span>
       </div>}
     </section>
-    <WorkflowPanel key={id} issue={issue} />
+    <DispatchPanel key={id} issue={issue} dispatch={data.dispatch} local={!repository} busy={busy} send={run} refresh={reload} />
     {tickets.map(ticket => <section key={ticket.id} className="dt-section">
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>
@@ -132,13 +161,6 @@ function Detail({ id }: { id: string }) {
         <div className="dt-event-foot"><strong>{message.author}</strong> · {message.kind} · {new Date(message.at).toLocaleString()}</div>
         <MarkdownLite text={message.text} />
       </div></article>)}
-      <textarea className="dt-textarea" rows={4} value={text} maxLength={24000} disabled={busy} onChange={event => write(event.target.value)}
-        aria-label={t('issues.note')} placeholder={t('issues.note')} />
-      <div className="dt-toolbar">
-        <Button variant="outline" disabled={busy || !text.trim()} onClick={() => run({ kind: 'comment', text })}>{t('issues.comment')}</Button>
-        {state === 'open' && <Button variant="primary" disabled={busy} onClick={() => run({ kind: 'send', text, revision })}>
-          {t(text.trim() ? 'issues.send' : 'issues.assign')}</Button>}
-      </div>
     </section>
   </div>
 }

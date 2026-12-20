@@ -1,5 +1,6 @@
 /** Probes repository and account CLIs, configures the worker execution environment and command shims, and tracks setup readiness. */
 import type { Context } from '@deepseek-ai/cordis'
+import { verifyOrigin } from './github-accounts.ts'
 import { UserError } from '../core/index.ts'
 import { SETUP_FIELDS, resolveDeployment, resolveFeishuBot, workerProbe, type Deployment, type Machine } from '../deployment.ts'
 import { agentVariables, applyEnvironment, localVariables, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
@@ -12,6 +13,7 @@ export interface SharedEnvironment {
 }
 
 export interface SetupHost {
+  readonly remote?: { repository: string; account: { cli: string; login: string; userId: number } }
   readonly shared?: SharedEnvironment
   readonly context: Context
   readonly machine: Machine
@@ -96,6 +98,14 @@ export class Setup {
       context.logger.warn('dsh-superagent leaves Feishu out: %s', error.message)
       return undefined
     })
+    const remote = this.host.remote
+    if (remote) {
+      await verifyOrigin(probe, machine.localRepository!, remote.repository)
+        .catch(error => { throw new SetupError('environmentFailed', { output: error.message }) })
+      const { cli, login, userId } = remote.account
+      deployment.repository = remote.repository
+      deployment.github = { cli, login, noreply: userId + '+' + login + '@users.noreply.github.com' }
+    }
     const resolved = { ...deployment, ...(feishu ? { feishu } : {}) }
     const machineProblem = (error: unknown): never => {
       if (error instanceof SetupError) throw error

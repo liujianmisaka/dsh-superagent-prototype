@@ -286,7 +286,7 @@ const ROUTES: readonly Route[] = [
       if (!workflow) throw new Error('Not a workflow ticket')
       const { originalBase, base } = workflow.input
       body = section === 'workflow' ? JSON.stringify(workflow.input) : await host.commands.withSignal(signal).git(
-        ['diff', '--no-ext-diff', '--no-textconv', '--no-color', originalBase, base, '--'], host.commands.repository)
+        ['diff', '--no-ext-diff', '--no-textconv', '--no-color', originalBase, base, '--'], host.commands.checkout)
     } else if (section === 'assignment') body = ticket.execution?.assignment ?? ''
     else if (section === 'result') body = latestReport(ticket)?.summary ?? ''
     else if (section === 'transcript') {

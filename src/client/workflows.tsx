@@ -1,42 +1,102 @@
 /** Per-issue controls keep unsaved JSON separate from polled execution snapshots. */
-import { useRef, useState } from 'react'
-import type { Issue } from '../app/issues.ts'
+import { useRef, useState, type ReactNode } from 'react'
+import type { Issue, IssueRequest } from '../app/issues.ts'
 import type { Template, WorkflowAction } from '../workflow.ts'
 import { randomId, usePoll } from './api.ts'
-import { Button } from './controls.tsx'
+import { Button, SegmentedControl } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
-export function WorkflowPanel({ issue }: { issue: Issue }) {
+type Dispatch = ReturnType<import('../app/issues.ts').LocalIssues['dispatchState']>
+
+export function DispatchPanel({ issue, dispatch, local, busy, send, refresh }: {
+  issue: Issue; dispatch: Dispatch; local: boolean; busy: boolean
+  send(action: Extract<IssueRequest['action'], { kind: 'send' | 'comment' }>): Promise<boolean>
+  refresh(): Promise<void>
+}) {
   const { t } = usePanel()
-  const [open, toggle] = useState(false)
-  return <section className="dt-section">
-    <Button variant="outline" aria-expanded={open} onClick={() => toggle(!open)}>{t('workflow.title')}</Button>
-    {open && <Workflow issue={issue} />}
+  const [mode, choose] = useState<'direct' | 'workflow'>('direct')
+  const [text, write] = useState('')
+  const [posting, setPosting] = useState(false)
+  const [selected, select] = useState('')
+  if (!dispatch) return <p role="alert" className="dt-error">{t('dispatch.restart')}</p>
+  const workflow = dispatch === 'workflow' || mode === 'workflow'
+  const open = issue.state === 'open'
+  const locked = busy || posting
+  const follow = dispatch === 'direct'
+  const submit = async (comment: boolean) => {
+    if (await send(comment ? { kind: 'comment', text } : { kind: 'send', text, revision: issue.revision })) write('')
+  }
+  const compose = <div className="dt-section">
+    <label className="dt-field">{t('dispatch.instruction')}
+      <textarea className="dt-textarea" rows={3} value={text} maxLength={24000} disabled={locked} onChange={e => write(e.target.value)}
+        aria-label={t('dispatch.instruction')} placeholder={t(workflow ? 'dispatch.workflowNote' : 'issues.note')} />
+    </label>
+    <div className="dt-toolbar">
+      {local && <Button variant="outline" disabled={locked || !text.trim()} onClick={() => submit(true)}>{t('issues.comment')}</Button>}
+      {!workflow && open && <Button variant="primary" disabled={locked || dispatch === 'pending' || (follow && !text.trim())}
+        onClick={() => submit(false)}>{t(follow ? 'dispatch.follow' : text.trim() ? 'issues.send' : 'issues.assign')}</Button>}
+    </div>
+  </div>
+  return <section className="dt-card dt-dispatch" aria-label={t('dispatch.title')}>
+    <div className="dt-filters">
+      <strong>{t('dispatch.title')}</strong>
+      <SegmentedControl<'direct' | 'workflow'> label={t('dispatch.mode')} value={workflow ? 'workflow' : 'direct'} onChange={choose}
+        disabled={locked || dispatch === 'workflow'} options={[
+          { value: 'direct', label: t('dispatch.direct') }, { value: 'workflow', label: t('dispatch.workflow') },
+        ]} />
+    </div>
+    <p className="dt-hint">{t(!open ? 'workflow.closed' : dispatch === 'workflow' ? 'dispatch.active' :
+      dispatch === 'pending' ? 'dispatch.pending' : follow ? 'dispatch.inProgress' : workflow ? 'dispatch.workflowHint' : 'dispatch.directHint')}</p>
+    {workflow ? <Workflow issue={issue} selected={selected} select={select} available={dispatch === 'idle'} instruction={text.trim()} busyOutside={busy}
+      posting={setPosting} refresh={refresh} clear={() => write('')}>
+      {open && dispatch === 'idle' && compose}
+    </Workflow> : (open || local) && compose}
+    {workflow && local && (!open || dispatch !== 'idle') && <details>
+      <summary>{t('issues.comment')}</summary>{compose}
+    </details>}
   </section>
 }
 
-function Workflow({ issue }: { issue: Issue }) {
+function RunSection({ collapsed, title, children }: { collapsed: boolean; title: string; children: ReactNode }) {
+  return collapsed ? <details className="dt-dispatch-history">
+    <summary>{title}</summary><div className="dt-form">{children}</div>
+  </details> : <>{children}</>
+}
+
+function Workflow({ issue, selected, select, available, instruction, busyOutside, posting, refresh, clear, children }: {
+  issue: Issue; selected: string; select(id: string): void; available: boolean; instruction: string; busyOutside: boolean; posting(busy: boolean): void
+  refresh(): Promise<void>; clear(): void; children: ReactNode
+}) {
   const { t, call, navigate } = usePanel()
   const id = String(issue.id)
-  const [selected, select] = useState(''), [history, show] = useState('')
+  const [history, show] = useState('')
   const [editor, edit] = useState<{ text: string; id: string; revision: number }>()
   const [draft, update] = useState<{ run: string; text: string }>()
   const [confirm, setConfirm] = useState('')
-  const request = useRef<string>()
+  const request = useRef<{ key: string; id: string }>()
+  const nextRequest = (choice: string) => {
+    const key = JSON.stringify([choice, issue.revision, instruction])
+    if (request.current?.key !== key) request.current = { key, id: randomId() }
+    return request.current.id
+  }
   const { data, error, reload } = usePoll(() => call('GET issues/:id/workflow', { id, query: { run: history } }), [id, history], 3000)
-  const { busy, run: submit } = useAction(async (action: WorkflowAction | (() => WorkflowAction)) => {
+  const { busy: submitting, run: submit } = useAction(async (action: WorkflowAction | (() => WorkflowAction)) => {
     const body = typeof action === 'function' ? action() : action
-    await call('POST issues/:id/workflow', { id, body })
-    if (body.kind === 'save') { edit(undefined); select(body.template.id) }
-    if (body.kind === 'start' || body.kind === 'launch') request.current = undefined
-    setConfirm('')
-    await reload()
+    posting(true)
+    try {
+      await call('POST issues/:id/workflow', { id, body })
+      if (body.kind === 'save') { edit(undefined); select(body.template.id) }
+      if (body.kind === 'start' || body.kind === 'launch') { request.current = undefined; clear() }
+      setConfirm('')
+      await Promise.all([reload(), refresh()])
+    } finally { posting(false) }
   })
+  const busy = submitting || busyOutside
   if (!data) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
   const { templates, run, library } = data
-  const resource = library.templates.find(s => s.reference === selected)
+  const resource = library.templates.find(s => s.reference === (selected || 'builtin:standard-feature@1'))
   const gate = run?.nodes.find(n => n.id === run.checkpoint)
   const draftKey = (run?.id ?? '') + '/' + (run?.checkpoint ?? '')
   const saved = templates.find(item => item.template.id === selected) ?? templates[0]!
@@ -44,12 +104,11 @@ function Workflow({ issue }: { issue: Issue }) {
   const active = run && run.state !== 'completed' && run.state !== 'cancelled'
   const current = run && { revision: run.revision, runId: run.id }
   const closed = issue.state === 'closed'
-  const start = (auto: boolean) => submit({ kind: 'start', requestId: request.current ??= randomId(), auto,
+  const start = (auto: boolean) => submit({ kind: 'start', requestId: nextRequest([template.id, revision, auto].join('/')), auto, instruction: instruction || undefined,
     issueRevision: issue.revision, templateId: template.id, revision })
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
-    {closed && <p className="dt-hint">{t('workflow.closed')}</p>}
-    <div className="dt-filters">
+    {!active && !history && <div className="dt-filters">
       <select className="dt-select" aria-label={t('workflow.template')} disabled={!!editor || busy} value={resource?.reference ?? template.id} onChange={e => select(e.target.value)}>
         <optgroup label={t('workflow.library')}>
           {library.templates.map(item => <option key={item.reference} value={item.reference}>{item.name} · {item.reference}</option>)}
@@ -59,29 +118,34 @@ function Workflow({ issue }: { issue: Issue }) {
       <Button onClick={() => navigate({ page: 'workflows' })}>{t('workflow.library')}</Button>
       {!resource && <Button disabled={busy} onClick={() => edit(editor ? undefined : { text: pretty(template), id: template.id, revision })}>
         {editor ? t('cancel') : t('workflow.edit')}</Button>}
-    </div>
-    {editor ? <>
+    </div>}
+    {editor && !active && !history ? <>
       <span className="dt-hint">{t('workflow.hint')}</span>
       <textarea aria-label={t('workflow.template')} className="dt-textarea dt-mono" rows={16} value={editor.text} onChange={e => edit({ ...editor, text: e.target.value })} />
       <div><Button disabled={busy} variant="primary" onClick={() => submit(() => {
         const value = JSON.parse(editor.text) as Template
         return { kind: 'save', template: value, revision: value.id === editor.id ? editor.revision : 0 }
       })}>{t('save')}</Button></div>
-    </> : !active && !history && !closed && (resource ? <div>
-      <Button disabled={busy} variant="primary" onClick={() => submit({ kind: 'launch', requestId: request.current ??= randomId(),
-        reference: resource.reference, generation: library.generation, issueRevision: issue.revision })}>{t('workflow.launch')}</Button>
-    </div> : <>
-      <span className="dt-hint">{t('workflow.gate')}</span>
-      <div className="dt-filters">
-        <Button disabled={busy} variant="primary" onClick={() => start(true)}>{t('workflow.auto')}</Button>
-        <Button disabled={busy} variant="outline" onClick={() => start(false)}>{t('workflow.manual')}</Button>
-      </div>
-    </>)}
+    </> : available && !active && !history && !closed && <>
+      {children}
+      {resource ? <div className="dt-toolbar">
+        <Button disabled={busy} variant="primary" onClick={() => submit({ kind: 'launch', instruction: instruction || undefined,
+          requestId: nextRequest(resource.reference + '/' + library.generation),
+          reference: resource.reference, generation: library.generation, issueRevision: issue.revision })}>{t('workflow.launch')}</Button>
+      </div> : <>
+        <span className="dt-hint">{t('workflow.gate')}</span>
+        <div className="dt-toolbar">
+          <Button disabled={busy} variant="outline" onClick={() => start(false)}>{t('workflow.manual')}</Button>
+          <Button disabled={busy} variant="primary" onClick={() => start(true)}>{t('workflow.auto')}</Button>
+        </div>
+      </>}
+    </>}
     {data.history.length > 1 && <select className="dt-select" aria-label={t('workflow.history')} value={history} onChange={e => show(e.target.value)}>
       <option value="">{t('workflow.latest')}</option>
       {data.history.slice(1).map(item => <option key={item} value={item}>{item}</option>)}
     </select>}
-    {run && current && <>
+    {run && current && <RunSection key={run.id} collapsed={!active && !history}
+      title={[t('workflow.latest'), run.template.name, t(`workflow.${run.state}`)].join(' · ')}>
       <div className="dt-filters">
         <strong>{run.template.name} · {t(`workflow.${run.state}`)} · {run.nodes.filter(n => n.state === 'done').length}/{run.nodes.length}</strong>
         <span className="dt-hint">{new Date(run.created).toLocaleString()}</span>
@@ -95,6 +159,8 @@ function Workflow({ issue }: { issue: Issue }) {
           </> : <Button disabled={busy} onClick={() => setConfirm(run.id)}>{t('workflow.stop')}</Button>}
         </>}
       </div>
+      {run.instruction && <div className="dt-section"><strong>{t('dispatch.savedInstruction')}</strong>
+        <p className="dt-event-text">{run.instruction}</p></div>}
       {run.paused && <span className="dt-hint">{t('workflow.paused')}</span>}
       {issue.revision !== run.issue.revision && <span className="dt-hint">{t('workflow.changed')}</span>}
       {run.definition && <>
@@ -136,6 +202,6 @@ function Workflow({ issue }: { issue: Issue }) {
       {run.integrated !== run.base && <div><p className="dt-hint">{t('workflow.result')}</p>
         <pre className="dt-event-text dt-mono">git diff {run.base} {run.integrated}</pre></div>}
       <details><summary>{t('workflow.snapshot')}</summary><pre className="dt-event-text dt-mono">{pretty(run)}</pre></details>
-    </>}
+    </RunSection>}
   </div>
 }

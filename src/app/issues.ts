@@ -1,4 +1,5 @@
 /** Single-operator issues share the orchestrator connection so dispatch and its source message commit together. */
+import { GithubIssues } from './github-issues.ts'
 import { z } from 'zod'
 import { key, latestAssignment, type Engine, type OutboundMessage, type Ticket } from '../core/index.ts'
 import { ticketStage } from '../core/stage.ts'
@@ -54,8 +55,22 @@ export function bindLocalStore(store: Store, repository?: string): void {
 
 /** Local issue persistence and Source adapter for a single deployment. */
 export class LocalIssues {
+  readonly remote?: GithubIssues
   constructor(private readonly store: Store, private readonly commands: Commands,
-    private readonly host: { scope?: string; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {}
+    private readonly host: { scope?: string; repository?: string; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
+    if (host.repository) this.remote = new GithubIssues(store, commands, host.repository)
+  }
+
+  async browse(query: string, state: string, offset: number) {
+    if (!this.remote) return this.list(query, state, offset)
+    const more = await this.remote.browse(query, () => this.list(query, state, offset).more)
+    const page = this.list(query, state, offset)
+    return { ...page, more: page.more || more }
+  }
+  async read(id: number, offset: number) {
+    await this.remote?.refresh(id)
+    return this.detail(id, offset)
+  }
 
   list(query: string, state: string, offset: number) {
     const rows = this.store.db.prepare(`SELECT id,title,state,revision,updated FROM local_issue
@@ -73,10 +88,22 @@ export class LocalIssues {
     return this.store.db.prepare('SELECT * FROM local_message WHERE issue=? ORDER BY rowid DESC LIMIT ? OFFSET ?')
       .all(id, limit, offset) as unknown as Message[]
   }
+  /** Called inside the same transaction as dispatch so concurrent panel requests cannot start competing work. */
+  dispatchState(id: number): 'idle' | 'pending' | 'direct' | 'workflow' {
+    if (this.store.db.prepare('SELECT 1 FROM workflow_run WHERE issue=? AND active=1').get(id)) return 'workflow'
+    const threads = [this.store.threads.get('local:' + id), this.remote && this.store.threads.get('github:' + id)]
+    if (threads.some(thread => thread?.evaluating || thread?.pending.length)) return 'pending'
+    const live = threads.some(thread => thread?.subscriptions.some(ticket => {
+      const work = this.store.tickets.get(ticket)
+      return work && !work.ended && !thread.context?.includes(ticket)
+    }))
+    return live ? 'direct' : 'idle'
+  }
   detail(id: number, offset = 0) {
     const issue = this.issue(id)
     const thread = this.store.threads.get('local:' + id)
-    const tickets = (thread?.subscriptions ?? []).flatMap(ticketId => {
+    const github = this.remote && this.store.threads.get('github:' + id)
+    const tickets = [...new Set([...thread?.subscriptions ?? [], ...github?.subscriptions ?? []])].flatMap(ticketId => {
       const ticket = this.store.tickets.get(ticketId)
       if (!ticket) return []
       const execution = ticket.execution
@@ -88,7 +115,7 @@ export class LocalIssues {
         base: typeof base === 'string' ? base : undefined, deliveries }]
     })
     const messages = this.messages(id, offset, 51)
-    return { issue, tickets, messages: messages.slice(0, 50).reverse(), more: messages.length > 50, pending: !!(thread?.evaluating || thread?.pending.length) }
+    return { issue, tickets, dispatch: this.dispatchState(id), thread: github && !thread ? 'github' : 'local', messages: messages.slice(0, 50).reverse(), more: messages.length > 50, pending: !!(thread?.evaluating || thread?.pending.length || github?.evaluating || github?.pending.length) }
   }
   recordDelivery(ticket: Ticket, head: string, summary: string): void {
     const assignment = latestAssignment(ticket)
@@ -105,7 +132,7 @@ export class LocalIssues {
     if (!thread?.subscriptions.includes(ticketId) || !delivery || typeof base !== 'string'
       || !/^[0-9a-f]{40,64}$/.test(base) || !/^[0-9a-f]{40,64}$/.test(head)) throw new IssueConflict('Unknown delivery')
     const patch = await this.commands.git(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '--patch', base, String(delivery.head), '--'],
-      this.commands.deployment.repository)
+      this.commands.checkout)
     return { text: patch.slice(0, 100000), truncated: patch.length > 100000 }
   }
 
@@ -120,6 +147,10 @@ export class LocalIssues {
     }
     const previous = prior()
     if (previous) return previous
+    if (this.remote) {
+      if (action.kind !== 'send' || !id) throw new IssueConflict('Manage this issue on GitHub')
+      await this.remote.refresh(id, true)
+    }
     const base = action.kind === 'send' ? await localBase(this.commands) : undefined
     return this.store.atomic(() => {
       const replay = prior()
@@ -134,6 +165,16 @@ export class LocalIssues {
           const send = action.kind === 'send'
           if (send && (issue.state !== 'open' || !this.host.enabled() || !allowedSender(this.store.settings(), actor)))
             throw new IssueConflict('Dispatch requires an open issue, the local source and an allowed operator')
+          if (send) {
+            const state = this.dispatchState(issue.id)
+            if (state === 'workflow' || state === 'pending')
+              throw new IssueConflict('This issue already has a pending request or active workflow')
+            if (state === 'direct') {
+              const last = db.prepare("SELECT text FROM local_message WHERE issue=? AND kind='send' ORDER BY rowid DESC LIMIT 1").get(issue.id)
+              if (!action.text || action.text === last?.text)
+                throw new IssueConflict('Already dispatched. Enter a new follow-up instruction.')
+            }
+          }
           const message = key('local-message', ...this.host.scope ? [this.host.scope] : [], requestId)
           const triggerId = send ? key('local', message) : null
           const text = action.text || [issue.title, issue.body].filter(Boolean).join('\n\n')
@@ -151,7 +192,7 @@ export class LocalIssues {
         } else {
           db.prepare('UPDATE local_issue SET state=?, revision=revision+1 WHERE id=?').run(action.kind === 'close' ? 'closed' : 'open', issue.id)
         }
-        db.prepare('UPDATE local_issue SET updated=? WHERE id=?').run(now, issue.id)
+        if (!this.remote) db.prepare('UPDATE local_issue SET updated=? WHERE id=?').run(now, issue.id)
         if (this.store.threads.get('local:' + issue.id)) this.store.threads.describe('local:' + issue.id, { label: '#' + issue.id + ' ' + this.issue(issue.id).title })
       }
       db.prepare('INSERT INTO local_request VALUES(?,?,?)').run(requestId, fingerprint, id!)
@@ -166,14 +207,14 @@ export class LocalIssues {
       const now = new Date().toISOString()
       const inserted = db.prepare('INSERT OR IGNORE INTO local_message VALUES(?,?,?,?,?,?,NULL)')
         .run('out:' + message.id, id, 'agent', message.text, now, message.kind)
-      if (inserted.changes) db.prepare('UPDATE local_issue SET updated=? WHERE id=?').run(now, id)
+      if (inserted.changes && !this.remote) db.prepare('UPDATE local_issue SET updated=? WHERE id=?').run(now, id)
       return 'sent'
     })
   }
 
   kind(): SourceKind {
     return {
-      kind: 'local', title: { zh: '本地 Issue', en: 'Local issues' }, description: { zh: '接收面板中明确发送给智能体的请求。', en: 'Requests sent from the local issues panel.' },
+      kind: 'local', title: this.remote ? { zh: '面板派发', en: 'Panel dispatch' } : { zh: '本地 Issue', en: 'Local issues' }, description: { zh: '接收面板中明确发送给智能体的请求。', en: 'Requests sent from the local issues panel.' },
       schema: z.object({}).strict(), fields: [], health: [],
       policy: {
         schema: z.object({ allowed: z.array(z.object({ id: z.literal('operator') })).default([]) }),
@@ -184,7 +225,7 @@ export class LocalIssues {
       find: query => ({ threads: /^#?\d+$/.test(query) ? ['local:' + query.replace(/^#/, '')] : [], terms: [] }),
       channel: {
         send: async (_, message) => this.reply(message),
-        link: ({ number }) => ({ url: '', label: { zh: '本地 #' + number, en: 'Local #' + number } }),
+        link: ({ number }) => this.remote ? { url: this.remote.url(Number(number)), label: { zh: 'GitHub #' + number, en: 'GitHub #' + number } } : ({ url: '', label: { zh: '本地 #' + number, en: 'Local #' + number } }),
       },
       threadContext: {
         messageId: trigger => String(trigger.meta.message),

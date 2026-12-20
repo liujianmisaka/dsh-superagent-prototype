@@ -109,6 +109,10 @@ export const githubKind: SourceKind<GithubConfig> = {
   } : {},
 }
 export const name = 'dsh-superagent-github'
+/** Multi-project credentials and repository selection are owned by the catalog, never by agent-editable settings. */
+export const projectGithubKind = { ...githubKind, fields: githubKind.fields.filter(field => !['repository', 'cli'].includes(field.key)),
+  schema: GithubConfigSchema.omit({ repository: true, cli: true }) }
+
 export const inject = ['orchestrator']
 export function apply(ctx: Context): void {
   if (ctx.orchestrator.localOnly) return
@@ -126,7 +130,7 @@ export function apply(ctx: Context): void {
 export function pollFailure(failures: number, threshold: number, error: unknown): Health | undefined {
   return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: String(error) }) : undefined
 }
-async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
+export async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   let interval = 60
   let failures = 0
   await ctx.ready

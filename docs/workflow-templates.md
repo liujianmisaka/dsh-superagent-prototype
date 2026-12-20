@@ -1,11 +1,11 @@
 # Workflow templates v2
 
-In a local profile open **Superagent → Workflows** (工作流). In multi-project mode select the project first. The editor accepts YAML documents separated by `---`, a JSON object or an array. The YAML and JSON buttons load a normalized copy of a revision. Save any draft before loading another revision or switching projects.
+In a local or [mixed multi-project profile](local-issues.md#mixing-local-and-github-issues) open **Superagent → Workflows** (工作流). In multi-project mode select the project first. The editor accepts YAML documents separated by `---`, a JSON object or an array. The YAML and JSON buttons load a normalized copy of a revision. Save any draft before loading another revision or switching projects.
 
 1. Start with **Inheritance example**, or paste the bundle below. **Validate** checks references, dependency cycles, role access, input and output types, and managed skill availability.
 2. Choose **Simulate** to inspect batches, approval points, versions, sample inputs and outputs. This creates no issues, runs, tickets or commits and makes no model calls.
 3. Choose **Project** or **Global**, then **Publish revision**. Global revisions are shared by projects in this multi-project instance. Single-project profiles keep both scopes in their own database. Each publication appends revisions atomically. Reopen an older revision and publish it again to restore its content.
-4. Open **Issues → an issue → Smart workflow**, select the new template, then **Preview execution plan**. This saves a run and reserves the issue. Inspect the plan and skill versions, then approve or cancel. Every dynamic graph requires separate approval.
+4. Open **Issues → an issue → Dispatch task → Workflow**, select the new template, then **Preview execution plan**. This saves a run and reserves the issue. Inspect the plan and skill versions, then approve or cancel. Every dynamic graph requires separate approval.
 5. Follow progress and inspect results in the issue. Existing [v1 plans, pause, retry, cancellation, delivery and recovery](local-issues.md#smart-workflows) remain available. Keep the same profile and repository. Back up the project databases, multi-project registry, managed skill store and Git refs together.
 
 ## Example bundle
@@ -109,14 +109,14 @@ Paste this JSON after publishing the example to the project. It inserts an appro
 
 - A bare ID resolves by kind in project, global, then built-in scope. A scope prefix restricts lookup. Use `global:base@2` to select a specific revision. Floating references inside pinned resources still resolve at launch. The preview freezes the compiled plan, roles, contracts, project stage skills and managed skill revisions for that run. Global publication excludes project resources. Verify the effective version with **Simulate revision** in each target project.
 - Workflow children inherit steps, parallelism and role/module bindings. Supplied steps replace the entire list. Binding maps merge by alias. Ordered patches operate on the resulting top-level steps. Use `before`, `after`, `replace` with the same target ID, or `disable` without a step. Patches cannot remove an approval or leave a typed input without its producer.
-- Steps run according to dependencies. Named input links add dependencies automatically. A module exports one named agent result through `output`. Its dependents also wait for all module exits. Use `dependsOn` for gates and graph joins. Workers receive the issue, named inputs, direct dependency results, current base and expected output via the workflow ticket.
+- Steps run according to dependencies. Named input links add dependencies automatically. A module exports one named agent result through `output`. Its dependents also wait for all module exits. Use `dependsOn` for gates and graph joins. Workers receive the issue, the optional operator supplement in `instruction`, named inputs, direct dependency results, current base and expected output via the workflow ticket.
 - The three [base contracts](local-issues.md#smart-workflows) are `analysis.v1`, `review.v1` and `code.v1`. Custom contracts add required fields under `data` with types `string`, `strings` (array), `number` or `boolean`. Only code steps use write roles and require repository-relative write paths. A literal `*` covers the whole repository. Review verdict `changes_requested` blocks completion.
 - Roles may specify a model, project stage `skills`, and [Skill Manager](../packages/dsh-skill-manager/README.md) bindings under `managed`. Copy a skill name or ID from the current project and optionally pin its numeric `revision`. Missing or disabled required skills prevent launch. An optional missing skill produces a warning. Managed skills must allow model invocation. Only trusted skill content should be enabled.
 - IDs start with a lowercase letter, use lowercase letters, digits and single hyphens, and allow up to 40 characters. The compiler accepts up to 64 resources per submission, 12 inheritance levels, 8 nested modules, 64 static nodes and 128 nodes including potential dynamic tasks. Each graph allows 1–16 tasks. Both proposed and edited graphs must stay within the permitted roles and paths. Concurrent writes to overlapping paths are serialized. The normal project and global scheduler limits still apply.
 
 ## Managing workflows from the main agent
 
-Open the local project's **main SuperAgent session**. A request such as “Create a project draft based on standard-feature, add a design approval and simulate it. Do not publish yet.” can be completed without access to the management HTTP API. Ask to publish the reviewed draft separately. For execution, specify the local issue number and the published revision. The main agent can request a plan but only the operator can approve the plan and subsequent task graphs in **Issues → Smart workflow**.
+Open the selected project's **main SuperAgent session**. A request such as “Create a project draft based on standard-feature, add a design approval and simulate it. Do not publish yet.” can be completed without access to the management HTTP API. Ask to publish the reviewed draft separately. For execution, specify the project’s issue number and the published revision. The main agent can request a plan but only the operator can approve the plan and subsequent task graphs in **Issues → Dispatch task → Workflow**.
 
 | Native tool | Inputs and effect |
 |---|---|
@@ -126,7 +126,7 @@ Open the local project's **main SuperAgent session**. A request such as “Creat
 | `workflow_validate` | Check references, dependencies, contracts and available skills for a source, reference or draft ID plus revision. |
 | `workflow_simulate` | Same input with optional `samples` as JSON text. Inspect batches, gates and unresolved graphs. No tickets or model calls are created by simulation. |
 | `workflow_publish` | Revalidate and append new resource versions with the exact `draftId`, `revision`, `scope` and `generation`. Published versions appear in the panel. |
-| `workflow_status` | List local issues or pass `issueId` for current issue revision, progress, approvals and history. Use `runId` and `node` to inspect a past run or a result. |
+| `workflow_status` | List project issues or pass `issueId` for current issue revision, progress, approvals and history. Use `runId` and `node` to inspect a past run or a result. |
 | `workflow_run` | Submit `issueId`, `issueRevision`, `generation` and an exact `reference` such as `project:checked-feature@1`. The pending plan reserves the issue until approved and completed, or cancelled. |
 | `skill_list` | Query project-effective guidance and visible Skill Manager entries. Filter by `kind` (`stage`, `managed` or `collection`) and `query`. |
 | `skill_read` | Read guidance or collection membership by `kind` and `id`. Managed skills must be enabled and allow model invocation. An optional `revision` selects a stored package. |

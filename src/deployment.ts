@@ -13,7 +13,7 @@ const reason = (error: unknown): string => error instanceof Error ? error.messag
 const absolute = (description: string) => s.string().pattern(process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//).description(`${description} Absolute path.`)
 /** Plugin configuration of the dsh-superagent entry. Volatile fields apply without a restart because dsh-superagent reads them on each use; changing `stateDir` remounts the plugin. */
 export const Config = s.object({
-  multiProject: s.boolean().default(false).description('Manage several local Git projects in this instance, starting with Default.'),
+  multiProject: s.boolean().default(false).description('Manage local Git projects with local or GitHub issues in this instance, starting with Default.'),
   localRepository: absolute('Local Git repository root. Set to use local issues and local branches without GitHub.'),
   localRef: s.string().default('HEAD').description('Local Git base revision, resolved when sending an issue.'),
   stateDir: absolute('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),

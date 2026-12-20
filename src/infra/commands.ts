@@ -39,6 +39,14 @@ function ended(error: unknown): string {
   if (typeof code === 'number') return `exited with code ${code}`
   return typeof code === 'string' ? `could not run: ${code}` : 'failed'
 }
+export async function runCommand(program: string, args: string[], environment: Record<string, string | undefined>, signal: AbortSignal, cwd?: string) {
+  try {
+    const { stdout } = await exec(program, args, { cwd, signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, ...environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } })
+    return stdout
+  } catch (error) { throw commandError(error, program) }
+}
+
 export interface Tally { skipped: number }
 /** Parses array elements against a schema, skipping invalid items and incrementing `tally.skipped`. */
 export function validItems<T>(item: z.ZodType<T>, list: readonly unknown[], tally?: Tally): T[] {
@@ -61,27 +69,28 @@ export class Commands {
    * @param resolved - returns the resolved deployment setup, or throws while setup is still pending.
    * @param environment - variables overriding `process.env` for every command (such as isolated git settings).
    */
-  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal) {}
+  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal,
+    private readonly scopedGithub?: (args: string[], signal: AbortSignal) => Promise<string>) {}
   get deployment(): Deployment { return this.resolved() }
   private get githubCli(): string {
     if (!this.deployment.github) throw new Error('GitHub is disabled for this deployment')
     return this.deployment.github.cli
   }
+  private githubCommand(args: string[]) {
+    return this.scopedGithub ? this.scopedGithub(args, this.signal) : this.run(this.githubCli, args)
+  }
+  get checkout(): string { return this.deployment.localRepository ?? this.repository }
   get repository(): string { return this.deployment.repository }
   /** Run plumbing against a private index, keeping the current checkout and process environment intact. */
   withGitIndex(path: string): Commands {
-    return new Commands(this.resolved, { ...this.environment, GIT_INDEX_FILE: path }, this.signal)
+    return new Commands(this.resolved, { ...this.environment, GIT_INDEX_FILE: path }, this.signal, this.scopedGithub)
   }
-  withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
+  withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal]), this.scopedGithub) : this }
   async run(program: string, args: string[], cwd?: string): Promise<string> {
-    try {
-      const { stdout } = await exec(program, args, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
-        env: { ...process.env, ...this.environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } })
-      return stdout
-    } catch (error) { throw commandError(error, program) }
+    return runCommand(program, args, this.environment, this.signal, cwd)
   }
   /** Runs the agent's GitHub CLI and parses its JSON output; callers should prefer `api`, which is restricted to the configured repository and validates output. */
-  async gh<T>(args: string[]): Promise<T> { return JSON.parse(await this.run(this.githubCli, args)) as T }
+  async gh<T>(args: string[]): Promise<T> { return JSON.parse(await this.githubCommand(args)) as T }
   /**
    * Calls the GitHub API on a path within the configured repository, validating JSON output when a schema is provided
    * or returning raw CLI output (such as raw files or `--include` headers) when omitted.
@@ -90,7 +99,7 @@ export class Commands {
   async api<T>(schema: z.ZodType<T>, path: string, ...flags: string[]): Promise<T>
   async api(path: string, ...flags: string[]): Promise<string>
   async api<T>(schema: z.ZodType<T> | string, ...rest: string[]): Promise<T | string> {
-    if (typeof schema === 'string') return this.run(this.githubCli, ['api', this.path(schema), ...rest])
+    if (typeof schema === 'string') return this.githubCommand(['api', this.path(schema), ...rest])
     const [path = '', ...flags] = rest
     return schema.parse(await this.gh(['api', this.path(path), ...flags]))
   }

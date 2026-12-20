@@ -319,7 +319,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
-| `src/app/projects.ts` | Local project catalog, shared worker environment and fair scheduling |
+| `src/app/projects.ts` | Mixed project catalog, source bindings, shared worker environment and fair scheduling |
+| `src/app/github-accounts.ts` | Global GitHub CLI identities and per-project repository validation |
+| `src/app/github-issues.ts` | Paginated GitHub Issue snapshots and refresh before workflow approval |
 | `src/app/template-library.ts` | Project and global workflow revisions, publication and managed skill resolution |
 | `src/app/workflows.ts` | Project templates, snapshots, DAG scheduling and durable worker handoffs |
 | `src/app/issues.ts` | Local issue management, conversation context, policy and channel delivery |
@@ -392,7 +394,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
 | `src/client/stages.tsx` | Project stage overrides, history and role/module binding editor |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
-| `src/client/workflows.tsx` | Workflow editor, plan approval, node progress and history |
+| `src/client/workflows.tsx` | Shared task dispatch, workflow editor, plan approval, node progress and history |
+| `src/client/github-markdown.tsx` | GitHub issue Markdown, sanitized links, tables and task lists |
 | `src/client/issues.tsx` | Local issue list, editor, dispatch and delivery history |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |

@@ -147,11 +147,12 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
   const { state, error, reload } = usePanelData()
   // Keep the active tab scrolled into view on narrow screens when routes change via links.
   useEffect(() => { document.getElementById(`dt-tab-${route.page}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [route.page])
+  const github = state?.projects?.items.find(p => p.id === state.projects?.current)?.github
   const waiting = error ? <p className="dt-error" role="alert">{error.message}</p> : <p className="dt-hint">{t('loading')}</p>
   const page = (() => {
     switch (route.page) {
       case 'workflows': return state?.setup.local ? <TemplatePage /> : state ? <StageEditor /> : waiting
-      case 'issues': return state?.setup.local ? <IssuesPage key={route.id ?? 'list'} id={route.id} /> : state ? <OverviewPage /> : waiting
+      case 'issues': return state?.setup.local ? <IssuesPage key={route.id ?? 'list'} id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
       case 'overview': return <OverviewPage />
       case 'source': return <SourceStatus />
       case 'trigger': return route.id !== undefined ? <ThreadPage key={route.id} id={route.id} target={route.query?.trigger} />
@@ -170,7 +171,7 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
       {state?.projects && <ProjectBar projects={state.projects} select={select} />}
       {error && state && <p className="dt-error" role="status">{error.message}</p>}
       <SegmentedTabs className="dt-tabs" label={t('pagesLabel')} value={route.page} onChange={openTab}
-        items={TABS.filter(tab => tab !== 'issues' || state?.setup.local).map(value => ({ value, label: t(`tab.${value}`), id: `dt-tab-${value}`, panelId: 'dt-page' }))} />
+        items={TABS.filter(tab => tab !== 'issues' || state?.setup.local).map(value => ({ value, label: value === 'issues' && github ? 'GitHub Issue' : t(`tab.${value}`), id: `dt-tab-${value}`, panelId: 'dt-page' }))} />
       <main id="dt-page" role="tabpanel" aria-labelledby={`dt-tab-${route.page}`} className="dt-main">{page}</main>
     </div>
   </div>

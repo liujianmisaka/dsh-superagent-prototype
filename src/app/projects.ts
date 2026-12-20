@@ -1,5 +1,6 @@
-/** Local project catalog, shared worker environment and cross-project scheduling. */
+/** Project catalog, shared worker environment and cross-project scheduling. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { mkdtemp, realpath, rename } from 'node:fs/promises'
@@ -10,32 +11,36 @@ import { z } from 'zod'
 import { resolveDeployment, workerProbe, type Machine } from '../deployment.ts'
 import { applyEnvironment, localVariables, sameDirectory, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
 import { ProjectError, registerHttp } from './http.ts'
+import { GithubAccounts, githubOrigin, githubTarget, verifyOrigin, type GithubProject } from './github-accounts.ts'
 import { Runtime } from './runtime.ts'
 import { executorLoad } from './views/tickets.ts'
 
-const input = z.object({
+const input = z.strictObject({
+  github: githubTarget.optional(),
   name: z.string().trim().min(1).max(80),
   path: z.string().trim().max(4096).refine(isAbsolute),
   ref: z.string().trim().min(1).max(255).default('HEAD'),
 })
-interface Project extends z.output<typeof input> { id: string }
-interface Entry extends Project { runtime: Runtime }
+interface Project extends Omit<z.output<typeof input>, 'github'> { id: string; github?: GithubProject }
+interface Entry extends Project { runtime: Runtime; dispose(): Promise<void> }
 export interface ProjectContext {
   id: string
   name: string
   manager: Projects
+  github?: GithubProject
   prepared: Promise<void>
   changed(): void
   canLaunch(): boolean
   reserve(launch: boolean): boolean
 }
 
-/** Owns the only HTTP listener and process environment for all local runtimes in a profile. */
+/** Owns the only HTTP listener and process environment for all project runtimes in a profile. */
 export class Projects {
   readonly stateDir: string
   readonly ready: Promise<void>
   private readonly release: () => void
   private readonly db: DatabaseSync
+  readonly accounts: GithubAccounts
   private readonly lifetime = new AbortController()
   private readonly entries = new Map<string, Entry>()
   private readonly published = new Set<string>()
@@ -58,12 +63,16 @@ export class Projects {
     } })
     try { this.db = new DatabaseSync(join(root, 'projects.sqlite')) }
     catch (error) { this.release(); throw error }
+    try {
+      this.db.exec('CREATE TABLE IF NOT EXISTS project(id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, ref TEXT NOT NULL)')
+      this.db.exec('CREATE TABLE IF NOT EXISTS archived_project(project TEXT PRIMARY KEY REFERENCES project(id))')
+      this.accounts = new GithubAccounts(this.db, root, this.lifetime.signal)
+    } catch (error) { this.db.close(); this.release(); throw error }
     this.ready = this.initialize()
   }
 
   private async initialize(): Promise<void> {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS project(id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, ref TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS scheduler(id INTEGER PRIMARY KEY CHECK(id=1), workers INTEGER NOT NULL);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS scheduler(id INTEGER PRIMARY KEY CHECK(id=1), workers INTEGER NOT NULL);
       INSERT OR IGNORE INTO scheduler VALUES(1,3)`)
     this.limit = Number(this.db.prepare('SELECT workers FROM scheduler').get()!.workers)
     const root = this.stateDir
@@ -81,35 +90,123 @@ export class Projects {
     }
     // Construct all stores before writing the shared shims or dispatching any restored work.
     const prepared = this.refreshEnvironment()
-    const rows = this.db.prepare('SELECT * FROM project ORDER BY rowid').all() as unknown as Project[]
-    for (const project of rows) this.mount(project, prepared)
+    const rows = this.db.prepare('SELECT * FROM project WHERE id NOT IN (SELECT project FROM archived_project) ORDER BY rowid').all() as unknown as Project[]
+    for (const project of rows) this.mount({ ...project, github: this.accounts.load(project.id) }, prepared)
     await Promise.all([...this.entries.values()].map(entry => entry.runtime.ready))
     if (this.lifetime.signal.aborted) return
     for (const id of this.entries.keys()) this.published.add(id)
     this.unregister = registerHttp(this.ctx, this.runtime('default')!.httpHost())
     this.enabled = true
+    for (const entry of this.entries.values()) entry.runtime.startGithub()
     this.wake()
   }
 
-  private save({ id, name, path, ref }: Project): void {
-    this.db.prepare('INSERT INTO project VALUES(?,?,?,?)').run(id, name, path, ref)
+  private save({ id, name, path, ref, github }: Project): void {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db.prepare(`INSERT INTO project VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE
+        SET name=excluded.name, ref=excluded.ref`).run(id, name, path, ref)
+      this.db.prepare('DELETE FROM archived_project WHERE project=?').run(id)
+      if (github) this.accounts.save(id, github)
+      this.db.exec('COMMIT')
+    } catch (error) { this.db.exec('ROLLBACK'); throw error }
   }
   private mount(project: Project, prepared: Promise<void>): Runtime {
     const { id, name, path, ref } = project
-    const runtime = new Runtime(this.ctx, { ...this.machine, stateDir: join(this.stateDir, 'projects', id),
-      localRepository: path, localRef: ref }, this.restart, {
-      id, name, manager: this, prepared, changed: () => this.wake(), canLaunch: () => this.canLaunch(id), reserve: launch => this.reserve(id, launch),
-    })
-    this.entries.set(id, { ...project, runtime })
-    return runtime
+    // Dynamic projects own a Cordis scope so their services and listeners can be registered again after removal.
+    const scope = id === 'default' ? undefined : this.ctx.plugin(() => {})
+    try {
+      const runtime = new Runtime(scope?.ctx ?? this.ctx, { ...this.machine,
+        stateDir: join(this.stateDir, project.github ? 'github-projects' : 'projects', id),
+        localRepository: path, localRef: ref }, this.restart, {
+        id, name, manager: this, github: project.github, prepared, changed: () => this.wake(),
+        canLaunch: () => this.canLaunch(id), reserve: launch => this.reserve(id, launch),
+      })
+      const dispose = async () => {
+        try { await runtime.stop() } finally { await scope?.dispose() }
+      }
+      this.entries.set(id, { ...project, runtime, dispose })
+      return runtime
+    } catch (error) {
+      void scope?.dispose()
+      throw error
+    }
   }
   get templateDatabase(): DatabaseSync { return this.db }
   runtime(id: string): Runtime | undefined { return this.published.has(id) ? this.entries.get(id)?.runtime : undefined }
 
-  /** Serialize registrations across browser tabs, including path canonicalization and duplicate checks. */
-  add(value: unknown): Promise<{ id: string }> {
-    const pending = this.changes.then(async () => {
+  /** One queue guards changes to accounts, bindings and project registrations across browser tabs. */
+  private serialize<T>(action: () => Promise<T>): Promise<T> {
+    const pending = this.changes.then(() => {
       if (!this.enabled) throw new ProjectError('Project manager is stopping')
+      return action()
+    })
+    this.changes = pending.then(() => {}, () => {})
+    return pending
+  }
+  /** Inspect a local checkout without starting a project or contacting GitHub. */
+  async detect(raw: unknown) {
+    const { path } = input.pick({ path: true }).parse(raw)
+    const probe = workerProbe(this.ctx.subprocess, this.stateDir, this.stateDir, this.lifetime.signal)
+    const root = await realpath(path).catch(() => '')
+    const top = root && await probe(['git', '-C', root, 'rev-parse', '--show-toplevel']).catch(() => '')
+    if (!top || !sameDirectory(top.trim(), root)) throw new ProjectError('Select the root directory of a local Git repository')
+    return { repository: await githubOrigin(probe, root) }
+  }
+  changeAccount(raw: unknown) {
+    return this.serialize(async () => {
+      const remove = z.object({ kind: z.literal('remove'), id: z.string() }).safeParse(raw)
+      if (remove.success && [...this.entries.values()].some(e => e.github?.accountId === remove.data.id))
+        throw new ProjectError('Account still in use by a project')
+      return this.accounts.change(raw)
+    })
+  }
+  private idle(runtime: Runtime) {
+    const master = this.ctx.agents.get(runtime.masterId as SessionId)
+    const store = runtime.store
+    if (master && master.status !== 'idle' || store.threads.active().length || store.receipts.waiting().length ||
+      store.tickets.open().length || runtime.executor.occupied().size || store.db.prepare('SELECT 1 FROM workflow_run WHERE active=1').get())
+      throw new ProjectError('Finish active sessions, evaluations, replies, tickets and workflows first')
+  }
+  /** Unmount an idle project. Retain its identity and databases for re-registration of the same checkout. */
+  remove(id: string, raw: unknown) {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id)
+      if (!entry || id === 'default' || z.strictObject({ id: z.string() }).parse(raw).id !== id)
+        throw new ProjectError('Select a non-default project to remove')
+      this.idle(entry.runtime)
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        this.accounts.save(id)
+        this.db.prepare('INSERT INTO archived_project VALUES(?)').run(id)
+        this.db.exec('COMMIT')
+      } catch (error) { this.db.exec('ROLLBACK'); throw error }
+      this.published.delete(id)
+      this.entries.delete(id)
+      await entry.dispose()
+      await this.refreshEnvironment()
+      this.wake()
+      return { id }
+    })
+  }
+  /** A source change takes effect at the next start. Never move pending work between identities or issue namespaces. */
+  bind(id: string, raw: unknown) {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id)
+      if (!entry) throw new ProjectError('Unknown project')
+      const { github } = z.strictObject({ github: githubTarget.nullable() }).parse(raw)
+      const next = github ? await this.accounts.bind(github, id) : undefined
+      if (next) await verifyOrigin(workerProbe(this.ctx.subprocess, this.stateDir, this.stateDir, this.lifetime.signal), entry.path, next.repository)
+      const runtime = entry.runtime
+      this.idle(runtime)
+      this.accounts.save(id, next)
+      runtime.sourceChangePending = entry.github?.accountId !== next?.accountId || entry.github?.repository !== next?.repository
+      this.wake()
+      return { restartRequired: runtime.sourceChangePending }
+    })
+  }
+  add(value: unknown): Promise<{ id: string }> {
+    return this.serialize(async () => {
       const parsed = input.parse(value)
       const path = await realpath(parsed.path).catch(() => { throw new ProjectError('Repository directory is unavailable') })
       for (const entry of this.entries.values()) {
@@ -118,23 +215,25 @@ export class Projects {
       }
       await resolveDeployment({ ...this.machine, localRepository: path, localRef: parsed.ref }, undefined,
         workerProbe(this.ctx.subprocess, this.stateDir, this.stateDir, this.lifetime.signal))
-      const id = randomUUID()
-      const project = { ...parsed, id, path }
+      const archived = this.db.prepare('SELECT id,path FROM project JOIN archived_project ON project.id=archived_project.project')
+        .all().find(row => sameDirectory(String(row.path), path))
+      const id = archived ? String(archived.id) : randomUUID()
+      const project = { ...parsed, id, path, github: parsed.github ? await this.accounts.bind(parsed.github, id) : undefined }
       const runtime = this.mount(project, this.refreshEnvironment())
       try {
         await runtime.ready
         if (!runtime.configured()) throw new ProjectError(runtime.setupProblem?.detail ?? 'Project setup failed')
         this.save(project)
         this.published.add(id)
+        runtime.startGithub()
         return { id }
       } catch (error) {
+        const entry = this.entries.get(id)!
         this.entries.delete(id)
-        await runtime.stop()
+        await entry.dispose()
         throw error
       }
     })
-    this.changes = pending.then(() => {}, () => {})
-    return pending
   }
 
   /** DSH workers inherit one PATH. Never remove a block that another project still requires. */
@@ -146,13 +245,15 @@ export class Projects {
   }
   view(current: string) {
     const items = [...this.published].map(id => {
-      const { name, path, ref, runtime } = this.entries.get(id)!
+      const { name, path, ref, runtime, github } = this.entries.get(id)!
       const { paused, executor } = runtime.store.settings()
       const occupied = runtime.executor.occupied()
-      return { id, name, path, ref, paused, configured: runtime.configured(), limit: executor.maxWorkers,
+      return { id, name, path, ref, paused,
+        github: github && { repository: github.repository, accountId: github.accountId, login: github.account.login },
+        restartRequired: runtime.sourceChangePending, configured: runtime.configured(), limit: executor.maxWorkers,
         ...executorLoad(runtime.store, occupied.size, occupied) }
     })
-    return { current, limit: this.limit, items, running: items.reduce((n, item) => n + item.running, 0),
+    return { current, accounts: this.accounts.list(), limit: this.limit, items, running: items.reduce((n, item) => n + item.running, 0),
       queued: items.reduce((n, item) => n + item.queued, 0) }
   }
   setLimit(value: unknown) {
@@ -181,7 +282,7 @@ export class Projects {
       const next = ids[(start + i) % ids.length]!
       const runtime = this.runtime(next)!
       const settings = runtime.store.settings()
-      if (runtime.configured() && !settings.paused && runtime.executor.occupied().size < settings.executor.maxWorkers
+      if (runtime.configured() && !runtime.sourceChangePending && !settings.paused && runtime.executor.occupied().size < settings.executor.maxWorkers
         && runtime.effects.waitingLaunch()) return next === id
     }
     return false
@@ -204,7 +305,7 @@ export class Projects {
     try {
       await Promise.allSettled([this.ready, this.changes, this.writes])
       await Promise.allSettled([...this.entries.values()].map(({ runtime }) => runtime.ready))
-      const results = await Promise.allSettled([...this.entries.values()].map(({ runtime }) => runtime.stop()))
+      const results = await Promise.allSettled([...this.entries.values()].map(entry => entry.dispose()))
       for (const result of results) if (result.status === 'rejected') this.ctx.logger.warn('Project shutdown failed: %s', String(result.reason))
     } finally {
       this.restore?.()

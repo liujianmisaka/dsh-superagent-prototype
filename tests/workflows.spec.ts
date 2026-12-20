@@ -47,6 +47,32 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
+it('serializes competing dispatch modes and preserves comments and request retries', async () => {
+  const send = (requestId: string, text = '') => host.api('POST', 'issues/1', { requestId, action: { kind: 'send', text, revision: 1 } })
+  const request = { ...start(), instruction: 'only test' }
+  await change(request)
+  expect((await post({ ...request, instruction: 'different' })).status).toBe(409)
+  expect((await send('conflict')).status).toBe(409)
+  expect((await host.api('POST', 'issues/1', { requestId: 'comment', action: { kind: 'comment', text: 'local note' } })).status).toBe(200)
+  expect(host.runtime.issues!.issue(1).body).toBe('Add two files')
+  expect(host.runtime.issues!.detail(1).dispatch).toBe('workflow')
+  await control('cancel')
+  const attempts = await Promise.all([send('a'), send('b')])
+  expect(attempts.map(r => r.status).sort()).toEqual([200, 409])
+  const key = attempts[0]!.status === 200 ? 'a' : 'b'
+  expect((await send(key)).status).toBe(200)
+  expect(host.runtime.issues!.detail(1).dispatch).toBe('pending')
+  expect((await post(start())).status).toBe(409)
+  await host.runtime.idle()
+  await host.route({ kind: 'accept', trigger_id: host.candidates()[0], title: 'Implement', worktree_name: 'task', acknowledgement: 'On it' })
+  await host.runtime.idle()
+  expect(host.runtime.issues!.detail(1).dispatch).toBe('direct')
+  expect((await post(start())).status).toBe(409)
+  expect((await send('empty')).status).toBe(409)
+  expect((await send('follow', 'Check Windows')).status).toBe(200)
+  expect((await send('duplicate', 'Check Windows')).status).toBe(409)
+}, 30000)
+
 it('validates graph, permissions, paths, uniqueness and conservative overlapping scopes', () => {
   const task = code('a', 'src')
   for (const invalid of [{ id: 'planner' }, { role: 'architect' }, { role: 'unknown' }, { dependsOn: ['a'] }, { dependsOn: ['b'] },
@@ -60,12 +86,13 @@ it('validates graph, permissions, paths, uniqueness and conservative overlapping
 })
 
 it('plans, gates, fans out, integrates both commits for review and leaves the operator checkout untouched', async () => {
-  const action = start(true)
+  const action = { ...start(true), instruction: 'Preserve the old file' }
   await change(action)
   await change(action)
   expect(view().nodes).toMatchObject([{ state: 'running', id: 'planner' }])
   expect(host.candidates()).toHaveLength(0)
   const planner = ticket('planner')
+  expect(host.runtime.store.get(KV.workflows.binding(planner))?.input.instruction).toBe(action.instruction)
   await expect(report('planner', { tasks: [code('a', '../bad')] })).rejects.toThrow()
   expect(host.runtime.store.tickets.get(planner)?.ended).toBeUndefined()
   const tasks = [code('a', 'a.txt'), code('b', 'b.txt'), { ...defaultTemplate.tasks[2]!, dependsOn: ['a', 'b'] }]
@@ -74,6 +101,7 @@ it('plans, gates, fans out, integrates both commits for review and leaves the op
   expect(view().nodes).toHaveLength(1)
   await control('approve', { tasks })
   expect(view().nodes.map(n => n.state)).toEqual(['done', 'running', 'running', 'queued'])
+  expect(host.runtime.store.get(KV.workflows.binding(ticket('a')))?.input.instruction).toBe(action.instruction)
   expect(host.runtime.store.get(KV.workflows.binding(ticket('a')))?.skills.map(s => s.stage)).toEqual(['implementation', 'testing'])
   writeFileSync(join(root, 'base'), 'staged operator change')
   git(root, 'add', 'base')
@@ -202,7 +230,7 @@ patches:
 `
   const publish = (source: string) => library.process({ kind: 'publish', generation: library.generation(), scope: 'project', source })
   await publish(source)
-  const launch = { kind: 'launch', reference: 'project:restricted@1', generation: library.generation(), requestId: randomUUID(), issueRevision: 1 }
+  const launch = { kind: 'launch', instruction: 'Keep both files separate', reference: 'project:restricted@1', generation: library.generation(), requestId: randomUUID(), issueRevision: 1 }
   await change(launch)
   expect(view().state).toBe('approval')
   expect(host.runtime.store.threads.list()).toHaveLength(0)
@@ -210,6 +238,7 @@ patches:
   await control('confirm')
   await report('spec--design', { summary: 'two files', recommendations: [] })
   const input = (id: string) => host.runtime.store.get(KV.workflows.binding(ticket(id)))!.input
+  expect(input('build').instruction).toBe(launch.instruction)
   expect(input('build').inputs).toMatchObject({ design: { summary: 'two files' } })
   await expect(report('build', { tasks: [code('outside', 'other')] })).rejects.toThrow(/scope/)
   const tasks = [code('a', 'a.txt'), code('b', 'b.txt')]

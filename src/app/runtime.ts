@@ -35,6 +35,7 @@ import { registerHttp, type HttpHost } from './http.ts'
 import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
 import { eventNotice, followupNotice } from './notices.ts'
+import { projectGithubKind, watch as watchGithub } from '../sources/github.ts'
 import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
@@ -107,15 +108,16 @@ export class Runtime extends Service implements SourceHost {
       const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
       const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
       bindLocalStore(store, machine.localRepository)
-      const setup = this.setup = new Setup({ context: ctx, machine, lifetime: this.lifetime, restart, shared: project?.manager })
+      const setup = this.setup = new Setup({ context: ctx, machine, lifetime: this.lifetime, restart, shared: project?.manager, remote: project?.github })
       const deployed = () => setup.configured()
         ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
       const feishu = () => setup.configured() && !!setup.deployment.feishu
       let skillManager: Context['skillManager'] | undefined
-      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository)
+      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository, !!project?.github)
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
-      const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
+      const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime,
+        project?.github ? (args, signal) => project.manager.accounts.run(project.github!, args, signal) : undefined)
       const board = this.board
       const effects = this.effects = new Effects(store, board)
       const sources = this.sources = new SourceRegistry(() => store.settings(), board, kind => {
@@ -175,7 +177,11 @@ export class Runtime extends Service implements SourceHost {
         health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
-        get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
+        get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
+        receive: trigger => {
+          if (this.sourceChangePending) throw new Error('Restart to apply the changed project source')
+          return passes.receive(project && trigger.source === 'github' ? { ...trigger, id: key(masterId, trigger.id) } : trigger)
+        } }
       this.toolHost = { ...machine.localRepository ? {
         localDelivery: (ticket: Ticket, head: string, summary: string) => {
           this.workflows!.accept(ticket, head, summary)
@@ -186,8 +192,11 @@ export class Runtime extends Service implements SourceHost {
         requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
         quietly: run => { this.quiet++; try { return run() } finally { this.quiet-- } } }
       if (machine.localRepository) {
+        if (project?.github) this.disposers.push(sources.register(projectGithubKind))
         this.issues = new LocalIssues(store, commands, {
-          scope: project ? masterId : undefined, engine, enabled: () => setup.configured() && !this.closing() && !!sources.instance('local')?.enabled,
+          scope: project ? masterId : undefined, engine, repository: project?.github?.repository,
+          enabled: () => !this.sourceChangePending && setup.configured() && !this.closing() && !!sources.instance('local')?.enabled &&
+            (!project?.github || !!sources.instance('github')?.enabled),
           requestPass: () => passes.request(),
         })
         const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager,
@@ -221,6 +230,16 @@ export class Runtime extends Service implements SourceHost {
       throw error
     }
   }
+  sourceChangePending = false
+  private watching?: Promise<void>
+  /** Start only after catalog publication, with the same lifetime as this project's store. */
+  startGithub() {
+    if (!this.project?.github || this.watching) return
+    const source = this.context(projectGithubKind)
+    this.watching = watchGithub(source, this.lifetime).catch(error => {
+      if (!this.lifetime.aborted) source.report('github', { state: 'error', detail: String(error) })
+    })
+  }
   get localOnly(): boolean { return !!this.machine.localRepository }
   get health(): Readonly<Record<string, Health>> { return this.board.all }
   /** Aborted when dsh-superagent stops or loses its state directory lock, cancelling running reads and subprocesses. */
@@ -249,7 +268,7 @@ export class Runtime extends Service implements SourceHost {
   sendReplies(): Promise<void> { return this.outbox.sent() }
   private closing(): boolean { return this.closingFlag }
   /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
-  private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
+  private paused(): boolean { return this.sourceChangePending || !this.setup.configured() || this.store.settings().paused }
   private async initialize(): Promise<void> {
     // Register management HTTP routes before setup completes so operators can fix setup problems in the UI.
     if (this.project) await this.project.prepared
@@ -287,7 +306,7 @@ export class Runtime extends Service implements SourceHost {
       const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]
       const agents = ids.map(id => this.ctx.agents.get(id as SessionId)).filter((agent): agent is Agent => agent !== undefined)
       for (const agent of agents) agent.cancel({ kind: 'user' }, { keepInbox: true })
-      await Promise.allSettled([passes, this.effects.drain(), ...agents.map(agent => agent.whenIdle())])
+      await Promise.allSettled([passes, this.watching, this.effects.drain(), ...agents.map(agent => agent.whenIdle())])
       // The workers' jobs and subagents stop too: their ends would start worker turns without the tool limits released below.
       await this.executor.shutdown()
       this.executor.dispose()
