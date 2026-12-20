@@ -21,6 +21,11 @@ export class GithubIssues extends RemoteIssues {
   }
   exact(query: string) { return issueNumber(query) }
 
+  metadata(id: number) {
+    const status = String(this.store.db.prepare('SELECT state FROM local_issue WHERE id=?').get(id)?.state)
+    return { external: { provider: 'github' as const, instance: 'https://github.com', projectId: String(this.state().repo),
+      externalId: String(id), key: '#' + id, url: this.url(id), status, dispatchable: status === 'open' } }
+  }
   url(id: number) { return 'https://github.com/' + this.repository + '/issues/' + id }
   private save(value: Snapshot, sequence: number, strict = false) {
     if (value.pull_request || value.html_url.toLowerCase() !== this.url(value.number).toLowerCase())

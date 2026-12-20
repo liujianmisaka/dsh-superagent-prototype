@@ -3,6 +3,8 @@ import { Badge, Filters, Glyph } from '../../packages/panel-ui/workbench.tsx'
 import type { ApiResponse } from '../app/api.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { SyncRequest, SyncStatus } from '../app/issue-provider.ts'
+import type { GitlabProject } from '../app/gitlab-client.ts'
+import { GitlabDescription } from './gitlab.tsx'
 import type { JiraProject } from '../app/jira-client.ts'
 import type { Issue, IssueRequest } from '../app/issues.ts'
 import { ApiError, randomId, usePoll } from './api.ts'
@@ -10,12 +12,12 @@ import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 import { DispatchPanel } from './workflows.tsx'
 import { MarkdownLite } from './widgets.tsx'
-import { GithubMarkdown } from './github-markdown.tsx'
+import { RepositoryMarkdown } from './github-markdown.tsx'
 
-export function IssuesPage({ id, repository, template, jira }: { jira?: JiraProject; template?: string; id?: string; repository?: string }) {
+export function IssuesPage({ id, repository, template, jira, gitlab }: { gitlab?: GitlabProject; jira?: JiraProject; template?: string; id?: string; repository?: string }) {
   const { t, navigate } = usePanel()
   const [full, expand] = useState(false)
-  const creating = id === 'new' && !repository && !jira
+  const creating = id === 'new' && !repository && !jira && !gitlab
   const selected = id !== 'new' ? id : undefined
   const zh = t('lang') === 'zh'
   const [generation, bump] = useState(0)
@@ -29,13 +31,13 @@ export function IssuesPage({ id, repository, template, jira }: { jira?: JiraProj
       <Button onClick={() => navigate({ page: 'issues', id }, true)}>{zh ? '清除预选' : 'Clear selection'}</Button>
     </div>}
     <div className="dt-issues" data-detail={!!selected || creating} data-full={!!selected && full}>
-    <IssueList jira={jira} template={template} repository={repository} selected={selected} generation={generation} />
+    <IssueList gitlab={gitlab} jira={jira} template={template} repository={repository} selected={selected} generation={generation} />
     {(selected || creating) && <div ref={detail} className="dt-section">
       <div className="wb-bar">
-        <Button onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined }, true)}>← {jira ? 'Jira Issue' : repository ? 'GitHub Issue' : t('tab.issues')}</Button>
+        <Button onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined }, true)}>← {gitlab ? 'GitLab Issue' : jira ? 'Jira Issue' : repository ? 'GitHub Issue' : t('tab.issues')}</Button>
         {selected && <Button className="dt-expand" aria-pressed={full} onClick={() => expand(!full)}>{full ? zh ? '恢复分栏' : 'Split view' : zh ? '全宽阅读' : 'Full width'}</Button>}
       </div>
-      {creating ? <Editor template={template} key="new" /> : selected && <Detail jira={jira} template={template} key={selected} id={selected} repository={repository} changed={() => bump(v => v + 1)} />}
+      {creating ? <Editor template={template} key="new" /> : selected && <Detail gitlab={gitlab} jira={jira} template={template} key={selected} id={selected} repository={repository} changed={() => bump(v => v + 1)} />}
     </div>}
   </div></>
 }
@@ -62,16 +64,17 @@ export function AgentStatus({ agent, zh }: { agent: ApiResponse<'GET issues'>['i
     {labels[agent][zh ? 0 : 1]}</Badge>
 }
 
-function SyncBar({ sync, reload, id, query, cached, jira }: { jira?: JiraProject;
+function SyncBar({ sync, reload, id, query, cached, jira, gitlab }: { gitlab?: GitlabProject; jira?: JiraProject;
   sync: SyncStatus; reload(): Promise<void>; id?: string; query?: string; cached: boolean
 }) {
   const { t, call } = usePanel()
   const zh = t('lang') === 'zh'
-  const service = jira ? 'Jira' : 'GitHub'
+  const service = gitlab ? 'GitLab' : jira ? 'Jira' : 'GitHub'
   const numeric = !jira && query && /^#?[1-9]\d*$/.test(query) ? query.replace('#', '') : undefined
   const { run, busy } = useAction(async (action: SyncRequest) => {
     const target = id ?? numeric
-    if (jira && query && action.kind === 'refresh' && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/i.test(query)) await call('POST issues/sync', { body: { kind: 'search', query } })
+    if (query && query.length <= 200 && action.kind === 'refresh' &&
+      (gitlab && !numeric && !sync.blocked || jira && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/i.test(query))) await call('POST issues/sync', { body: { kind: 'search', query } })
     else if (target && action.kind === 'refresh') await call('POST issues/:id/sync', { id: target })
     else await call('POST issues/sync', { body: action })
     await reload()
@@ -80,9 +83,9 @@ function SyncBar({ sync, reload, id, query, cached, jira }: { jira?: JiraProject
   const time = (stamp: number) => new Date(stamp).toLocaleString(zh ? 'zh-CN' : 'en-US')
   const messages = {
     network: zh ? '无法连接 ' + service : service + ' unavailable',
-    access: jira ? zh ? '请检查 Jira 登录和项目权限' : 'Check Jira login and project permissions' : zh ? '请检查 GitHub 登录和仓库权限' : 'Check GitHub login and repository access',
+    access: gitlab ? zh ? '请检查 GitLab 令牌和项目权限' : 'Check GitLab token and project access' : jira ? zh ? '请检查 Jira 登录和项目权限' : 'Check Jira login and project permissions' : zh ? '请检查 GitHub 登录和仓库权限' : 'Check GitHub login and repository access',
     rate: service + (zh ? ' 请求受限' : ' rate limit'),
-    invalid: jira ? zh ? '请检查 Jira 数据与 JQL 条件' : 'Check Jira data and JQL' : zh ? 'GitHub 返回的数据无效' : 'Invalid GitHub response',
+    invalid: gitlab ? zh ? '请检查 GitLab 数据与筛选条件' : 'Check GitLab response and filters' : jira ? zh ? '请检查 Jira 数据与 JQL 条件' : 'Check Jira data and JQL' : zh ? 'GitHub 返回的数据无效' : 'Invalid GitHub response',
     missing: zh ? 'Issue 已删除或不可访问' : 'Issue missing or inaccessible',
   }
   const limited = sync.error === 'rate' && sync.retryAt > Date.now()
@@ -110,7 +113,7 @@ function SyncBar({ sync, reload, id, query, cached, jira }: { jira?: JiraProject
   </div>
 }
 
-function IssueList({ repository, selected, generation, template, jira }: { jira?: JiraProject; template?: string; repository?: string; selected?: string; generation: number }) {
+function IssueList({ repository, selected, generation, template, jira, gitlab }: { gitlab?: GitlabProject; jira?: JiraProject; template?: string; repository?: string; selected?: string; generation: number }) {
   const { t, call, navigate } = usePanel()
   const zh = t('lang') === 'zh'
   const [state, filter] = useState('all'), [q, search] = useState(''), [offset, move] = useState(0)
@@ -129,7 +132,7 @@ function IssueList({ repository, selected, generation, template, jira }: { jira?
   const data = latest?.key === key ? latest.page : undefined
   const sync = data?.sync
   const previous = accepted?.key === key ? accepted.page : undefined
-  const changed = (!jira || previous?.items.every(p => data?.items.some(v => v.id === p.id))) && !!sync && !!previous && !sync.blocked && previous.items.length > 0 &&
+  const changed = (!jira && !gitlab || previous?.items.every(p => data?.items.some(v => v.id === p.id))) && !!sync && !!previous && !sync.blocked && previous.items.length > 0 &&
     (previous.items.length !== data!.items.length || previous.items.some((v, i) =>
       v.id !== data!.items[i]?.id || v.revision !== data!.items[i]?.revision))
   useEffect(() => {
@@ -150,20 +153,31 @@ function IssueList({ repository, selected, generation, template, jira }: { jira?
       <Filters label={zh ? 'Issue 状态' : 'Issue state'} value={state} change={v => { filter(v); move(0) }}
         options={(['all', 'open', 'closed'] as const).map(id => ({ id, label: t(`issues.${id}`) }))} />
       <div className="wb-tools">
-        <Input type="search" value={q} placeholder={jira ? zh ? '搜索标题或 ' + jira.key + '-123' : 'Title or ' + jira.key + '-123' : t('issues.search')} aria-label={t('issues.search')} onChange={event => search(event.target.value)} />
-        {jira ? <a target="_blank" rel="noreferrer" href={jira.site + '/browse/' + jira.key}>{jira.key} ↗</a> : repository ? <a className="wb-primary" target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
+        <Input type="search" value={q} placeholder={gitlab ? zh ? '标题、#编号或 Issue 链接' : 'Title, #IID or issue URL' : jira ? zh ? '搜索标题或 ' + jira.key + '-123' : 'Title or ' + jira.key + '-123' : t('issues.search')} aria-label={t('issues.search')} onChange={event => search(event.target.value)} />
+        {gitlab ? <a target="_blank" rel="noreferrer" href={gitlab.site + '/' + gitlab.path + '/-/issues'}>GitLab ↗</a> : jira ? <a target="_blank" rel="noreferrer" href={jira.site + '/browse/' + jira.key}>{jira.key} ↗</a> : repository ? <a className="wb-primary" target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
           <Button variant="primary" onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined, id: 'new' })} aria-label={t('issues.create')}>+ {t('issues.create')}</Button>}
       </div>
     </div>
     {error && <p role="alert" className="dt-error">{error.message}</p>}
-    {sync && <SyncBar jira={jira} sync={sync} reload={reload} query={query} cached={!!items?.length} />}
+    {gitlab && <details className="dt-project-options">
+      <summary>{zh ? '筛选标签、负责人和里程碑' : 'Filter by label, assignee and milestone'}</summary>
+      <div className="dt-filters">{(['label','assignee','milestone'] as const).map((key,i) =>
+        <label key={key} className="dt-field">{zh ? ['标签','负责人','里程碑'][i] : key}
+          <Input placeholder={['Bug','me','Release 1'][i]} value={q.match(new RegExp('(?:^|\\s)' + key + ':"([^"]*)"', 'i'))?.[1] ?? ''}
+            onChange={event => {
+              const term = event.target.value.replaceAll('"','')
+              search((q.replace(new RegExp('(?:^|\\s)' + key + ':"[^"]*"', 'ig'), '').trim() + (term ? ' ' + key + ':"' + term + '"' : '')).trim())
+            }} />
+        </label>)}</div>
+    </details>}
+    {sync && <SyncBar gitlab={gitlab} jira={jira} sync={sync} reload={reload} query={query} cached={!!items?.length} />}
     {changed && <Button className="dt-issue-updates" variant="outline" onClick={() => {
       accept(latest)
       list.current?.scrollTo?.(0, 0)
       if (!selected) list.current?.closest('.wb-content')?.scrollTo?.(0, 0)
     }}>{zh ? '↑ Issue 列表有更新，点击查看' : '↑ Show updated issues'}</Button>}
     <div className="dt-issue-grid">
-      <div className="dt-issue-line dt-issue-legend"><span>{jira ? jira.projectName + (jira.jql ? ' · ' + jira.jql : '') : repository ?? (zh ? '议题' : 'Issue')}</span>
+      <div className="dt-issue-line dt-issue-legend"><span>{gitlab ? gitlab.path : jira ? jira.projectName + (jira.jql ? ' · ' + jira.jql : '') : repository ?? (zh ? '议题' : 'Issue')}</span>
         <span>{zh ? 'Agent 状态' : 'Agent status'}</span><span>{zh ? '更新于' : 'Updated'}</span></div>
       {items?.map(issue => <button className="dt-issue-line" key={issue.id} type="button"
         aria-current={selected === String(issue.id) ? 'true' : undefined}
@@ -172,7 +186,11 @@ function IssueList({ repository, selected, generation, template, jira }: { jira?
           <span data-state={issue.state} aria-label={t(`issues.${issue.state}`)} title={t(`issues.${issue.state}`)} role="img">
             <Glyph name={issue.state === 'open' ? 'issues' : 'closed'} />
           </span>
-          {issue.jira ? <span className="dt-jira-row">
+          {issue.gitlab ? <span className="dt-jira-row">
+            <small>{[issue.gitlab.key, issue.gitlab.confidential ? zh ? '机密' : 'Confidential' : '', ...issue.gitlab.labels,
+              ...issue.gitlab.assignees.map(name => '@' + name), issue.gitlab.milestone].filter(Boolean).join(' · ')}</small>
+            <span className="wb-truncate" title={issue.title}>{issue.title}</span>
+          </span> : issue.jira ? <span className="dt-jira-row">
             <small>{issue.jira.key} · {issue.jira.status} · {issue.jira.type}{issue.jira.assignee && ' · ' + issue.jira.assignee}</small>
             <span className="wb-truncate" title={issue.title}>{issue.title}</span>
           </span> : <><span className="dt-hint">#{issue.id}</span>
@@ -247,7 +265,7 @@ function GithubDescription({ issue, repository }: { issue: Issue; repository: st
       </span>
       <span className="dt-hint">{t('lang') === 'zh' ? '更新于 ' : 'Updated '}<time dateTime={issue.updated}>{new Date(issue.updated).toLocaleString()}</time></span>
     </div>
-    <GithubMarkdown text={issue.body} url={url} />
+    <RepositoryMarkdown text={issue.body} url={url} />
   </article>
 }
 
@@ -291,7 +309,7 @@ function OfflineControls({ id }: { id: string }) {
   </div>
 }
 
-function Detail({ id, repository, changed, template, jira }: { jira?: JiraProject; template?: string; changed(): void; id: string; repository?: string }) {
+function Detail({ id, repository, changed, template, jira, gitlab }: { gitlab?: GitlabProject; jira?: JiraProject; template?: string; changed(): void; id: string; repository?: string }) {
   const { t, call, navigate } = usePanel()
   const [editing, edit] = useState(false), [offset, move] = useState(0)
   const { data, error, reload } = usePoll(() => call('GET issues/:id', { id, query: { offset } }), [id, offset], 3000)
@@ -302,16 +320,16 @@ function Detail({ id, repository, changed, template, jira }: { jira?: JiraProjec
     if (action.kind === 'comment' || action.kind === 'send') move(0)
     await reload()
   })
-  if (jira && error) return <><p className="dt-error">{error.message}</p><OfflineControls id={id} /></>
+  if ((jira || gitlab) && error) return <><p className="dt-error">{error.message}</p><OfflineControls id={id} /></>
   if (!data || repository && error instanceof ApiError && (error.status === 409 || error.status === 400)) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
   const { issue, tickets, messages } = data
   const { state, revision } = issue
   if (editing) return <Editor issue={issue} done={() => { edit(false); changed(); void reload() }} />
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
-    {data.sync && <SyncBar jira={jira} id={id} cached sync={data.sync} reload={reload} />}
+    {data.sync && <SyncBar gitlab={gitlab} jira={jira} id={id} cached sync={data.sync} reload={reload} />}
     <section className="dt-section">
-      {jira ? issue.jira && <JiraDescription issue={issue} /> : repository ? <GithubDescription issue={issue} repository={repository} /> : <>
+      {gitlab ? issue.gitlab && <GitlabDescription project={gitlab} issue={issue} /> : jira ? issue.jira && <JiraDescription issue={issue} /> : repository ? <GithubDescription issue={issue} repository={repository} /> : <>
         <div className="dt-filters">
           <span className="dt-hint">{t(`issues.${state}`)}</span>
           <Button disabled={busy} onClick={() => edit(true)}>{t('issues.edit')}</Button>
@@ -326,7 +344,7 @@ function Detail({ id, repository, changed, template, jira }: { jira?: JiraProjec
         <span className="dt-hint">{data.pending && t('issues.pending')} {t('issues.keep')}</span>
       </div>}
     </section>
-    <DispatchPanel template={template} key={id} issue={issue} dispatch={data.dispatch} local={!repository && !jira} busy={busy} send={run} refresh={() => { changed(); return reload() }} />
+    <DispatchPanel template={template} key={id} issue={issue} dispatch={data.dispatch} local={!repository && !jira && !gitlab} busy={busy} send={run} refresh={() => { changed(); return reload() }} />
     {tickets.map(ticket => <section key={ticket.id} className="dt-section">
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>

@@ -1,7 +1,8 @@
 /** Single-operator issues share the orchestrator connection so dispatch and its source message commit together. */
 import { GithubIssues, type GithubCacheOptions } from './github-issues.ts'
-import { JiraIssues, type JiraCacheOptions, type JiraReference } from './jira-issues.ts'
-import { IssueProvider, type RemoteIssues, type SyncStatus } from './issue-provider.ts'
+import { JiraIssues, type JiraCacheOptions } from './jira-issues.ts'
+import { GitlabIssues, type GitlabCacheOptions } from './gitlab-issues.ts'
+import { IssueProvider, type ProviderMetadata, type RemoteIssues, type SyncStatus } from './issue-provider.ts'
 import { z } from 'zod'
 import { key, latestAssignment, type Engine, type OutboundMessage, type Ticket } from '../core/index.ts'
 import { ticketStage } from '../core/stage.ts'
@@ -27,7 +28,7 @@ const request = z.object({ requestId: z.string().min(1).max(100), action })
 export type IssueRequest = z.infer<typeof request>
 type AgentState = 'none' | 'pending' | 'planning' | 'approval' | 'running' | 'queued' | 'paused' | 'completed'
   | 'failed' | 'blocked' | 'attention' | 'cancelled' | 'waiting' | 'ended'
-export interface Issue { jira?: JiraReference; id: number; title: string; body: string; state: 'open' | 'closed'; revision: number; updated: string }
+export interface Issue extends ProviderMetadata { id: number; title: string; body: string; state: 'open' | 'closed'; revision: number; updated: string }
 interface Message { id: string; author: string; text: string; at: string; kind: string; triggerId: string | null }
 /** The client must refresh its issue or choose a different operation. */
 export class IssueConflict extends Error {}
@@ -62,8 +63,9 @@ export class LocalIssues {
   readonly provider: IssueProvider
   readonly remote?: RemoteIssues
   constructor(private readonly store: Store, private readonly commands: Commands,
-    private readonly host: { scope?: string; github?: GithubCacheOptions; jira?: JiraCacheOptions; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
-    if (host.jira && host.github) throw new IssueConflict('Choose one Issue provider')
+    private readonly host: { scope?: string; github?: GithubCacheOptions; jira?: JiraCacheOptions; gitlab?: GitlabCacheOptions; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
+    if ([host.jira, host.github, host.gitlab].filter(Boolean).length > 1) throw new IssueConflict('Choose one Issue provider')
+    if (host.gitlab) this.remote = new GitlabIssues(store, host.gitlab)
     if (host.jira) this.remote = new JiraIssues(store, host.jira)
     if (host.github) this.remote = new GithubIssues(store, commands, host.github)
     this.provider = this.remote ?? new IssueProvider(store)
@@ -229,7 +231,7 @@ export class LocalIssues {
           }
           const message = key('local-message', ...this.host.scope ? [this.host.scope] : [], requestId)
           const triggerId = send ? key('local', message) : null
-          const text = action.text || [issue.jira ? issue.jira.key + ' ' + issue.title : issue.title, issue.body].filter(Boolean).join('\n\n')
+          const text = action.text || [issue.external ? issue.external.key + ' ' + issue.title : issue.title, issue.body].filter(Boolean).join('\n\n')
           db.prepare('INSERT INTO local_message VALUES(?,?,?,?,?,?,?)').run(message, issue.id, actor.id, text, now, action.kind, triggerId)
           if (triggerId) {
             const number = String(issue.id)
@@ -293,7 +295,7 @@ export class LocalIssues {
           const rows = this.messages(id, offset, 21)
           const messages = part === 'thread' ? rows.slice(0, 20).reverse().map(row => ({
             id: row.id, from: row.author, text: row.text, at: row.at, ...row.author === 'agent' ? { bot: true as const } : {},
-          })) : [{ id: 'issue-' + id, from: actor.id, text: (issue.jira ? issue.jira.key + ' ' + issue.jira.status + ' ' + issue.jira.url + '\n' : '') + issue.title + '\n' + issue.body, at: issue.updated }]
+          })) : [{ id: 'issue-' + id, from: actor.id, text: (issue.external ? issue.external.key + ' ' + issue.external.status + ' ' + issue.external.url + '\n' : '') + issue.title + '\n' + issue.body, at: issue.updated }]
           return { messages, body: { messages }, ...part === 'thread' && rows.length > 20 ? { next: String(offset + 20) } : {} }
         },
       },

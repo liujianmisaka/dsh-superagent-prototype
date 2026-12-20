@@ -1,5 +1,7 @@
 /** Type-only management API contract between the web panel and host routes, imported by the panel without bundling host code. */
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { GitlabChange, GitlabAccounts } from './gitlab-accounts.ts'
+import type { GitlabTarget } from './gitlab-client.ts'
 import type { JiraChange, JiraAccounts } from './jira-accounts.ts'
 import type { JiraTarget } from './jira-client.ts'
 import type { GithubTarget, AccountChange } from './github-accounts.ts'
@@ -31,10 +33,13 @@ export interface Api {
   'POST projects/remove': { body: { id: string }; response: { id: string } }
   'POST projects/detect': { body: { path: string }; response: { repository: string | null } }
   'POST projects/accounts': { body: AccountChange; response: { id: string; login: string } }
+  'POST projects/gitlab/accounts': { body: GitlabChange; response: { id: string; login: string } }
+  'POST projects/gitlab/detect': { body: { path: string }; response: { matches: { accountId: string; path: string }[] } }
+  'POST projects/gitlab/discover': { body: { accountId: string; query: string; page: number }; response: Awaited<ReturnType<GitlabAccounts['projects']>> }
   'POST projects/jira/accounts': { body: JiraChange; response: { id: string; login: string } }
   'POST projects/jira/discover': { body: { accountId: string; offset: number }; response: Awaited<ReturnType<JiraAccounts['projects']>> }
-  'PUT projects/source': { body: { github: GithubTarget | null } | { jira: JiraTarget; github?: null }; response: { restartRequired: boolean } }
-  'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget; jira?: JiraTarget }; response: { id: string } }
+  'PUT projects/source': { body: { github: GithubTarget | null } | { gitlab: GitlabTarget } | { jira: JiraTarget; github?: null }; response: { restartRequired: boolean } }
+  'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget; jira?: JiraTarget; gitlab?: GitlabTarget }; response: { id: string } }
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
   'GET workflow-runs': { query: { active: 'yes' | 'all'; offset: number }; response: ReturnType<Workflows['recent']> }
   'GET workflows': { response: ReturnType<TemplateLibrary['view']> }

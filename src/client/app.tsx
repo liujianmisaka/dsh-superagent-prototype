@@ -155,6 +155,7 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
   const primary = ['overview', 'issues', 'workflows', 'records', 'settings'] as const
   const selected = primary.find(x => x === route.page) ?? 'records'
   const label = (id: typeof primary[number]) => id === 'records' ? zh ? '运行记录' : 'Run history'
+    : id === 'issues' && current?.gitlab ? 'GitLab Issue'
     : id === 'issues' && current?.jira ? 'Jira Issue' : id === 'issues' && current?.github ? 'GitHub Issue' : t(`tab.${id}`)
   const manageLabel = zh ? '项目与账号' : 'Projects & accounts'
   const pageRef = useRef<HTMLDivElement>(null)
@@ -168,7 +169,7 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
   const page = (() => {
     switch (route.page) {
       case 'workflows': return state?.setup.local ? <TemplatePage /> : state ? <StageEditor /> : waiting
-      case 'issues': return state?.setup.local ? <IssuesPage jira={current?.jira} template={route.query?.template} id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
+      case 'issues': return state?.setup.local ? <IssuesPage gitlab={current?.gitlab} jira={current?.jira} template={route.query?.template} id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
       case 'overview': return <OverviewPage />
       case 'source': return <SourceStatus />
       case 'trigger': return route.id !== undefined ? <ThreadPage key={route.id} id={route.id} target={route.query?.trigger} />

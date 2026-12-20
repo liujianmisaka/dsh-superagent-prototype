@@ -337,11 +337,16 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   } },
   'POST projects/detect': { body: true, answer: ({ body }) => ({ repository: body.path === '/repo' ? 'org/demo' : null }) },
   'POST projects/accounts': { body: true, answer: () => ({ id: 'account', login: 'test-agent' }) },
+  'POST projects/gitlab/accounts': { body: true, answer: () => ({ id: 'gl', login: 'bot' }) },
+  'POST projects/gitlab/detect': { body: true, answer: () => ({ matches: [{ accountId: 'gl', path: 'group/sub/app' }] }) },
+  'POST projects/gitlab/discover': { body: true, answer: () => ({ items: [{ id: 42, path: 'group/sub/app' }], more: false }) },
   'POST projects/jira/accounts': { body: true, answer: () => ({ id: 'jira', login: 'Jira User' }) },
   'POST projects/jira/discover': { body: true, answer: () => ({ items: [{ key: 'APP', id: '10', name: 'Example' }], more: false }) },
   'PUT projects/source': { body: true, answer: () => ({ restartRequired: true }) },
   'POST projects': { body: true, answer: ({ body }) => {
-    server.projects?.items.push({ ...body, jira: body.jira && { jql: '', statuses: [], site: 'https://example.atlassian.net', projectId: '10', projectName: 'Example', ...body.jira }, github: body.github && { ...body.github, login: 'test-agent' }, restartRequired: false, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
+    server.projects?.items.push({ ...body, gitlab: body.gitlab && { accountId: body.gitlab.accountId, site: 'https://gitlab.com', path: 'group/sub/app',
+      userId: 1, login: 'bot', projectId: 42, filters: { labels: [], exclude: [], types: [], assignedToMe: false, confidential: false, dispatchLabels: [] } },
+      jira: body.jira && { jql: '', statuses: [], site: 'https://example.atlassian.net', projectId: '10', projectName: 'Example', ...body.jira }, github: body.github && { ...body.github, login: 'test-agent' }, restartRequired: false, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
     return { id: 'second' }
   } },
   'PUT projects/limit': { body: true, answer: ({ body }) => body },

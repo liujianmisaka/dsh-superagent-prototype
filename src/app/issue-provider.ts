@@ -1,11 +1,18 @@
 /** Persistent snapshots for a single project. Only an unconditional remote read can authorize execution. */
 import { z } from 'zod'
+import { RateLimit } from './issue-http.ts'
+import type { GitlabReference } from './gitlab-issues.ts'
 import type { JiraReference } from './jira-issues.ts'
 import type { Store } from './store.ts'
 import { IssueConflict } from './issues.ts'
 import { ProjectError } from './http.ts'
 import { failureKind, type IssueSyncScheduler, type SyncError } from './github-sync.ts'
 
+export interface ExternalReference {
+  provider: 'github' | 'jira' | 'gitlab'; instance: string; projectId: string; externalId: string
+  key: string; url: string; status: string; dispatchable: boolean
+}
+export interface ProviderMetadata { external?: ExternalReference; jira?: JiraReference; gitlab?: GitlabReference }
 export type SyncRequest = { kind: 'refresh' } | { kind: 'history' } | { kind: 'search'; query: string }
 export interface SyncStatus {
   hasCache: boolean; stale: boolean; refreshing: boolean; lastSuccess: number; historyComplete: boolean; syncingHistory: boolean
@@ -32,10 +39,16 @@ function classify(error: unknown, key: number): SyncError {
 
 /** The local provider owns the native issue namespace. Remote providers project into the same schema. */
 export class IssueProvider {
-  readonly name: 'Local' | 'GitHub' | 'Jira' = 'Local'
+  readonly name: 'Local' | 'GitHub' | 'Jira' | 'GitLab' = 'Local'
   readonly githubThreads: boolean = false
   constructor(protected readonly store: Store) {}
-  metadata(_id: number): { jira?: JiraReference } { return {} }
+  readonly recheckBatches: boolean = false
+  get capabilities() {
+    const local = this.name === 'Local'
+    return { create: local, edit: local, comment: local, close: local, remoteSearch: !local, incrementalSync: !local,
+      directDispatch: true, workflow: true, recheckBatches: this.recheckBatches }
+  }
+  metadata(_id: number): ProviderMetadata { return {} }
   assertFree(_id: number) {}
   exact(_query: string): number | undefined { return undefined }
   rows(query: string, state: string, offset: number) {
@@ -73,7 +86,7 @@ export abstract class RemoteIssues extends IssueProvider {
   protected sequence = 0
   protected applied = new Map<number, number>()
 
-  constructor(store: Store, private readonly options: CacheOptions, private readonly prefix: 'github' | 'jira') {
+  constructor(store: Store, private readonly options: CacheOptions, private readonly prefix: 'github' | 'jira' | 'gitlab') {
     super(store)
     store.atomic(() => {
       store.db.exec(`
@@ -113,7 +126,8 @@ export abstract class RemoteIssues extends IssueProvider {
     const failures = this.meta(id).failures + 1
     const backoff = reason === 'missing' || reason === 'access' || reason === 'invalid' ? 300000 :
       Math.min(600000, (reason === 'rate' ? 60000 : 10000) * 2 ** Math.min(6, failures - 1))
-    const retry = scheduler.retryAt(account) > Date.now() ? scheduler.retryAt(account) : Date.now() + backoff
+    const retry = Math.max(error instanceof RateLimit ? error.until : 0,
+      scheduler.retryAt(account) > Date.now() ? scheduler.retryAt(account) : Date.now() + backoff)
     if (reason === 'rate') scheduler.defer(account, retry)
     if (reason === 'access') {
       // A success from an older request must not unlock a revoked identity.
@@ -137,8 +151,8 @@ export abstract class RemoteIssues extends IssueProvider {
       await task(signal)
     }).catch(error => {
       if (!signal.aborted) this.failed(id, error)
-      if (this.prefix === 'jira' && error instanceof Error && error.name !== 'AbortError' && !(error instanceof IssueConflict)) {
-        const message = error instanceof z.ZodError ? 'Invalid Jira data. Check the site and deployment.' : error.message
+      if (this.recheckBatches && error instanceof Error && error.name !== 'AbortError' && !(error instanceof IssueConflict)) {
+        const message = error instanceof z.ZodError ? 'Invalid ' + this.name + ' data. Check the site and deployment.' : error.message
         throw new IssueConflict(message)
       }
       throw error
@@ -165,7 +179,7 @@ export abstract class RemoteIssues extends IssueProvider {
   }
 
   private schedule(manual = false, background = false) {
-    if (this.active.has(list)) return
+    if (this.active.has(list) || this.options.scheduler.retryAt(this.options.account) > Date.now()) return
     if (manual) this.refreshPending = true
     if (this.active.has(history)) return
     if (this.due(list, background ? 600000 : 60000, this.refreshPending)) {
@@ -251,6 +265,7 @@ export abstract class RemoteIssues extends IssueProvider {
       retryAt: Math.max(failure?.retry ?? 0, cooldown > Date.now() ? cooldown : 0),
     }
   }
+  revoke() { this.failed(list, new ProjectError('Account must be verified again')) }
   suspend(value: boolean) {
     if (this.suspended === value) return
     this.suspended = value

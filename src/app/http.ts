@@ -188,6 +188,9 @@ function routes(runtime: HttpHost): Routes {
     'POST projects/remove': async ({ body }) => projects().remove(runtime.project!.id, await body()),
     'POST projects/detect': async ({ body }) => projects().detect(await body()),
     'POST projects/accounts': async ({ body }) => projects().changeAccount(await body()),
+    'POST projects/gitlab/accounts': async ({ body }) => projects().changeGitlab(await body()),
+    'POST projects/gitlab/detect': async ({ body }) => projects().detectGitlab(await body()),
+    'POST projects/gitlab/discover': async ({ body }) => projects().gitlab.projects(await body()),
     'POST projects/jira/accounts': async ({ body }) => projects().changeJira(await body()),
     'POST projects/jira/discover': async ({ body }) => projects().jira.projects(await body()),
     'PUT projects/source': async ({ body }) => projects().bind(runtime.project!.id, await body()),
@@ -336,8 +339,8 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         try {
           await runtime.ready
           if (req.method === 'GET' && url.pathname === STATUS_PATH) { json(res, 200, serviceStatus(runtime)); return }
-          if (url.pathname === '/orchestrator/api/projects/jira/accounts' && !loopback && ctx.webServer.protocol !== 'https:' &&
-            req.socket?.remoteAddress !== address) throw new RouteError(403, 'Manage Jira credentials on the host or use HTTPS')
+          if (['/orchestrator/api/projects/jira/accounts','/orchestrator/api/projects/gitlab/accounts'].includes(url.pathname) && !loopback && ctx.webServer.protocol !== 'https:' &&
+            req.socket?.remoteAddress !== address) throw new RouteError(403, 'Manage credentials on the host or use HTTPS')
           const project = req.headers['x-orchestrator-project']
           const selected = typeof project === 'string' ? runtime.project?.manager.runtime(project) : undefined
           if (project !== undefined && !selected) throw new RouteError(404, 'Unknown project')

@@ -22,6 +22,7 @@ it('shows pending, success and failure beside the checked GitHub account, includ
   ] }
   await mount()
   await click('项目与账号')
+  await click('账号管理')
   await click('GitHub 账号')
   const row = find('Main · @test-agent', 'strong').parentElement!
   const other = find('Backup · @other-agent', 'strong').parentElement!
@@ -438,9 +439,11 @@ it('selects Jira with a project key and JQL without trying to identify a GitHub 
       limit: 3, running: 0, queued: 0, paused: false, configured: true }] }
   await mount()
   await click('项目与账号')
+  await click('账号管理')
   await click('Jira 账号')
   await click('验证登录')
   expect(text()).toContain('登录验证成功')
+  await click('项目管理')
   await click('配置来源')
   await type(field<HTMLSelectElement>('Issue 来源'), 'jira')
   await click('读取项目')
@@ -475,4 +478,58 @@ it('shows Jira metadata and inert text with one local dispatch panel and no remo
   expect(document.querySelectorAll('.dt-dispatch textarea')).toHaveLength(1)
   expect(text()).not.toContain(zh['issues.comment'])
   expect(text()).not.toContain(zh['issues.create'])
+})
+
+it('selects a detected GitLab project from the account center and saves the dispatch rules', async () => {
+  server.setup.local = true
+  server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0,
+    gitlabAccounts: [{ id: 'gl', site: 'https://gitlab.com', name: 'Team', login: 'bot', userId: 1 }],
+    items: [{ id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/repo', ref: 'HEAD',
+      limit: 3, running: 0, queued: 0, paused: false, configured: true }] }
+  await mount()
+  await click('项目与账号')
+  await click('账号管理')
+  await click('GitLab 账号')
+  await click('验证登录')
+  expect(text()).toContain('登录验证成功')
+  await click('项目管理')
+  await click('配置来源')
+  await type(field<HTMLSelectElement>('Issue 来源'), 'gitlab')
+  await act(async () => { await new Promise(r => setTimeout(r, 420)) })
+  expect(text()).toContain('已从 origin 识别项目')
+  await click('查找项目')
+  expect(field<HTMLSelectElement>('可用项目').value).toBe('group/sub/app')
+  await type(document.querySelectorAll<HTMLInputElement>('input[placeholder="Backend, Bug"]')[2]!, 'ready, 审核')
+  await click(zh.save)
+  expect(server.requests.find(r => r.path === 'projects/source')?.body).toMatchObject({
+    gitlab: { accountId: 'gl', project: 'group/sub/app', filters: { dispatchLabels: ['ready','审核'] } },
+  })
+  expect(server.requests.some(r => r.path === 'projects/detect')).toBe(false)
+})
+
+it('renders safe GitLab references and filters without offering remote writes', async () => {
+  server.setup.local = true
+  server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0, items: [
+    { id: 'default', name: 'Demo', github: undefined, gitlab: { accountId: 'gl', site: 'https://gitlab.com', projectId: 42,
+      path: 'group/sub/app', userId: 1, login: 'bot', filters: { types: [], labels: [], exclude: [], dispatchLabels: [],
+        confidential: false, assignedToMe: false } }, restartRequired: false, path: '/demo', ref: 'HEAD',
+      limit: 3, running: 0, queued: 0, paused: false, configured: true },
+  ] }
+  const issue = { id: 37, title: 'GitLab check', state: 'open' as const, revision: 1, updated: '2026-01-01',
+    gitlab: { externalId: '703', key: '#37', url: 'https://gitlab.com/group/sub/app/-/issues/37', status: 'opened', type: 'issue',
+      confidential: false, labels: ['ready'], assignees: ['bot'], assigned: true, dispatchable: true } }
+  server.issue = { dispatch: 'idle', thread: 'local', issue: { ...issue, body: '#39 !23 @bot `#40` [link](javascript:alert) <img src=x onerror=alert(1)>' },
+    tickets: [], more: false, messages: [], pending: false }
+  server.issueList = { items: [{ ...issue, agent: 'none' }], more: false }
+  at({ page: 'issues', id: '37' })
+  await mount()
+  expect(text()).toContain('GitLab 只读')
+  for (const path of ['group/sub/app/-/issues/39','group/sub/app/-/merge_requests/23','bot'])
+    expect(document.querySelector('a[href="https://gitlab.com/' + path + '"]')).toBeTruthy()
+  expect(document.querySelector('article img, article a[href^="javascript:"], article a[href$="/40"]')).toBeNull()
+  expect(document.querySelectorAll('.dt-dispatch textarea')).toHaveLength(1)
+  expect(text()).not.toContain(zh['issues.comment'])
+  expect(text()).not.toContain(zh['issues.create'])
+  await type(document.querySelector<HTMLInputElement>('input[placeholder="Release 1"]')!, 'Release 1')
+  expect(field<HTMLInputElement>(zh['issues.search']).value).toBe('milestone:"Release 1"')
 })

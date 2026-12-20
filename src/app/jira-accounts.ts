@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { CliError } from '../infra/commands.ts'
 import { ProjectError } from './http.ts'
 import { JiraClient, tenant, type JiraProject, type JiraSite, jiraTarget } from './jira-client.ts'
-import { JiraSecrets } from './jira-secrets.ts'
+import { CredentialStore } from './credential-store.ts'
 
 const token = z.string().trim().min(1).max(4096).regex(/^[!-~]+$/)
 const id = z.string().uuid()
@@ -35,9 +35,9 @@ async function checked<T>(work: () => Promise<T>) {
 
 /** One per profile. An account cannot change its site or principal during credential rotation. */
 export class JiraAccounts {
-  private readonly secrets: JiraSecrets
+  private readonly secrets: CredentialStore
   constructor(private readonly db: DatabaseSync, root: string, private readonly signal: AbortSignal) {
-    this.secrets = new JiraSecrets(root)
+    this.secrets = new CredentialStore(root, 'jira')
     db.exec('CREATE TABLE IF NOT EXISTS jira_account(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, site TEXT NOT NULL, ' +
       'userId TEXT NOT NULL, metadata TEXT NOT NULL, UNIQUE(site,userId)); ' +
       'CREATE TABLE IF NOT EXISTS project_jira(project TEXT PRIMARY KEY REFERENCES project(id), accountId TEXT REFERENCES jira_account(id), ' +

@@ -22,7 +22,7 @@ export function DispatchPanel({ issue, template, dispatch, local, busy, send, re
   const [selected, select] = useState(template ?? '')
   if (!dispatch) return <p role="alert" className="dt-error">{t('dispatch.restart')}</p>
   const workflow = dispatch === 'workflow' || mode === 'workflow'
-  const open = issue.state === 'open' && issue.jira?.dispatchable !== false
+  const open = issue.state === 'open' && (issue.external ?? issue.gitlab ?? issue.jira)?.dispatchable !== false
   const locked = busy || posting
   const follow = dispatch === 'direct'
   const submit = async (comment: boolean) => {
@@ -47,7 +47,7 @@ export function DispatchPanel({ issue, template, dispatch, local, busy, send, re
           { value: 'direct', label: t('dispatch.direct') }, { value: 'workflow', label: t('dispatch.workflow') },
         ]} />
     </div>
-    <p className="dt-hint">{issue.jira && !open ? t('lang') === 'zh' ? '当前 Jira 状态不允许派发。' : 'Dispatch unavailable for this Jira status.' : t(!open ? 'workflow.closed' : dispatch === 'workflow' ? 'dispatch.active' :
+    <p className="dt-hint">{(issue.gitlab || issue.jira) && !open ? t('lang') === 'zh' ? '当前状态或项目规则不允许派发。' : 'Dispatch blocked by status or project rules.' : t(!open ? 'workflow.closed' : dispatch === 'workflow' ? 'dispatch.active' :
       dispatch === 'pending' ? 'dispatch.pending' : follow ? 'dispatch.inProgress' : workflow ? 'dispatch.workflowHint' : 'dispatch.directHint')}</p>
     {workflow ? <Workflow issue={issue} selected={selected} select={select} available={dispatch === 'idle'} instruction={text.trim()} busyOutside={busy}
       posting={setPosting} refresh={refresh} clear={() => write('')}>
@@ -104,7 +104,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
   const { template, revision } = saved
   const active = run && run.state !== 'completed' && run.state !== 'cancelled'
   const current = run && { revision: run.revision, runId: run.id }
-  const closed = issue.state === 'closed' || issue.jira?.dispatchable === false || !!issue.jira && !!run && active && run.issue.revision !== issue.revision
+  const closed = issue.state === 'closed' || (issue.external ?? issue.gitlab ?? issue.jira)?.dispatchable === false || !!(issue.jira || issue.gitlab) && !!run && active && run.issue.revision !== issue.revision
   const start = (auto: boolean) => submit({ kind: 'start', requestId: nextRequest([template.id, revision, auto].join('/')), auto, instruction: instruction || undefined,
     issueRevision: issue.revision, templateId: template.id, revision })
   return <div className="dt-form">
@@ -163,9 +163,9 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
       </div>
       {run.instruction && <div className="dt-section"><strong>{t('dispatch.savedInstruction')}</strong>
         <p className="dt-event-text">{run.instruction}</p></div>}
-      {run.jiraHold && <span className="dt-error">{t('lang') === 'zh' ?
-        'Jira 校验未通过。请检查连接和 Issue 状态后恢复，内容已变化时请取消并重新预演。' :
-        'Jira validation failed. Check connectivity and issue status before resuming. If the issue changed, cancel and preview again.'}</span>}
+      {(run.remoteHold || run.jiraHold) && <span className="dt-error">{t('lang') === 'zh' ?
+        '远程校验未通过。请检查连接和 Issue 状态后恢复，内容已变化时请取消并重新预演。' :
+        'Remote validation failed. Check connectivity and issue status before resuming. If the issue changed, cancel and preview again.'}</span>}
       {run.paused && <span className="dt-hint">{t('workflow.paused')}</span>}
       {issue.revision !== run.issue.revision && <span className="dt-hint">{t('workflow.changed')}</span>}
       {run.definition && <>

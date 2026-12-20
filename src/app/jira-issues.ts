@@ -3,8 +3,9 @@ import { CliError } from '../infra/commands.ts'
 import { IssueConflict } from './issues.ts'
 import type { Store } from './store.ts'
 import type { JiraAccounts } from './jira-accounts.ts'
-import type { IssueSyncScheduler, SyncError } from './github-sync.ts'
-import { RemoteIssues, history, list, search } from './issue-provider.ts'
+import type { IssueSyncScheduler } from './github-sync.ts'
+import { ScopedIssues } from './scoped-issues.ts'
+import { history, list, search } from './issue-provider.ts'
 import { keyPattern, type JiraProject, type JiraSnapshot } from './jira-client.ts'
 
 export interface JiraCacheOptions {
@@ -40,54 +41,17 @@ export function jiraText(input: unknown, depth = 0): string {
 }
 
 /** Per-project JQL cache with incremental updates and periodic full membership reconciliation. */
-export class JiraIssues extends RemoteIssues {
+export class JiraIssues extends ScopedIssues<JiraReference> {
   readonly name = 'Jira'
   private readonly binding: JiraProject
   constructor(store: Store, private readonly jira: JiraCacheOptions) {
     const binding = jira.binding
-    super(store, { scheduler: jira.scheduler, repoId: binding.site + '/' + binding.projectId, account: 'jira:' + binding.accountId }, 'jira')
+    super(store, jira, 'jira', JSON.stringify([binding.accountId, binding.jql, binding.statuses]))
     this.binding = binding
-    store.atomic(() => {
-      store.db.exec('CREATE TABLE IF NOT EXISTS issue_external_ref(issue INTEGER PRIMARY KEY REFERENCES local_issue(id), ' +
-        'externalId TEXT UNIQUE NOT NULL, key TEXT NOT NULL COLLATE NOCASE, metadata TEXT NOT NULL, seen INTEGER NOT NULL, visible INTEGER NOT NULL);' +
-        'CREATE INDEX IF NOT EXISTS jira_key ON issue_external_ref(key,visible);' +
-        'CREATE TABLE IF NOT EXISTS jira_scope(signature TEXT PRIMARY KEY, reconciled INTEGER NOT NULL)')
-      const signature = JSON.stringify([binding.accountId, binding.jql, binding.statuses])
-      if (store.db.prepare('SELECT signature FROM jira_scope').get()?.signature !== signature) {
-        store.db.exec('DELETE FROM jira_scope')
-        store.db.prepare('INSERT INTO jira_scope VALUES(?,0)').run(signature)
-        this.clearMembership()
-      }
-    })
   }
-  private clearMembership() {
-    this.store.db.exec("UPDATE issue_external_ref SET visible=0; DELETE FROM jira_sync_meta; " +
-      "UPDATE jira_sync_state SET checkpoint='',nextPage=1,generation=generation+1")
-  }
-  protected invalidate(id: number, reason: SyncError) {
-    if (reason === 'access') this.clearMembership()
-    if (id > 0 && reason === 'missing') {
-      this.applied.set(id, ++this.sequence)
-      this.store.db.prepare('UPDATE issue_external_ref SET visible=0 WHERE issue=?').run(id)
-      this.store.db.exec('UPDATE jira_sync_state SET generation=generation+1')
-    }
-  }
-  visible(id: number) {
-    return !!this.store.db.prepare('SELECT 1 FROM issue_external_ref WHERE issue=? AND visible=1').get(id)
-  }
-  reference(id: number): JiraReference | undefined {
-    const row = this.store.db.prepare('SELECT metadata FROM issue_external_ref WHERE issue=?').get(id)
-    return row && JSON.parse(String(row.metadata))
-  }
-  metadata(id: number) { return { jira: this.reference(id) } }
-  label(id: number) { return this.reference(id)?.key ?? '#' + id }
-  url(id: number) { return this.reference(id)?.url ?? '' }
-  dispatchable(id: number) {
-    return this.visible(id) && !this.state().blocked && !!this.reference(id)?.dispatchable
-  }
-  assertFree(id: number) {
-    const ref = this.reference(id)
-    if (!ref || this.jira.busy(ref.externalId)) throw new IssueConflict('Jira Issue already active in another project')
+  metadata(id: number) {
+    const jira = this.reference(id)
+    return jira ? { jira, external: this.external(jira) } : {}
   }
   protected isKey(q: string) { return keyPattern.test(q) }
   exact(q: string) {
@@ -196,11 +160,7 @@ export class JiraIssues extends RemoteIssues {
           const began = older ? Number(previous.etag) : start
           this.checked(history, response.next, String(began))
           this.store.db.prepare('UPDATE jira_sync_state SET nextPage=?').run(response.next ? 2 : 0)
-          if (!response.next) {
-            const gone = this.store.db.prepare('UPDATE issue_external_ref SET visible=0 WHERE visible=1 AND seen<?').run(began)
-            if (gone.changes) this.store.db.exec('UPDATE jira_sync_state SET generation=generation+1')
-            this.store.db.prepare('UPDATE jira_scope SET reconciled=?').run(start)
-          }
+          if (!response.next) this.completeScan(began, start)
         }
         if (!older && (full || !response.next)) {
           this.store.db.prepare('UPDATE jira_sync_state SET checkpoint=?,blocked=0').run(String(start))

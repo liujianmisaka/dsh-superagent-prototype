@@ -322,9 +322,14 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/projects.ts` | Mixed project catalog, source bindings, shared worker environment and fair scheduling |
 | `src/app/github-accounts.ts` | Global GitHub CLI identities and per-project repository validation |
 | `src/app/issue-provider.ts` | Local issue projection, shared remote cache lifecycle, retries and priority dispatch checks |
+| `src/app/scoped-issues.ts` | Shared project-filtered cache membership and external identity |
+| `src/app/issue-http.ts` | Bounded remote JSON requests and rate signals |
+| `src/app/gitlab-accounts.ts` | GitLab identity, discovery and project bindings |
+| `src/app/gitlab-client.ts` | GitLab REST v4 read-only requests, scope matching and pagination |
+| `src/app/gitlab-issues.ts` | GitLab IID mapping, incremental snapshots and authorization |
 | `src/app/jira-accounts.ts` | Jira identity registry, project discovery and bindings |
 | `src/app/jira-client.ts` | Read-only Jira Cloud and Data Center API, JQL scoping and paging |
-| `src/app/jira-secrets.ts` | Isolated profile credentials with Windows DPAPI or Unix owner-only files |
+| `src/app/credential-store.ts` | Isolated profile credentials with Windows DPAPI or Unix owner-only files |
 | `src/app/jira-issues.ts` | Jira metadata, inert description rendering and membership reconciliation |
 | `src/app/github-issues.ts` | Persistent GitHub Issue snapshots, conditional refresh, incremental and history pagination, mandatory checks |
 | `src/app/github-sync.ts` | Shared remote Issue scheduling, account cooldown and reserved validation capacity |
@@ -356,7 +361,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/cards.ts` | Compact cards of Triggers, Tickets, Threads and Decisions for models, the closed set of ticket card states `TICKET_STATES`, and `textPage` |
 | `src/app/resources.ts` | `RESOURCES` and `readResource`: what `orchestrator_read` reads, for each role |
 | `src/app/tools/tool.ts` | The `Tool` type, `readTool`, the `orchestrator_read` of both roles, and `AcknowledgementSchema` |
-| `src/app/tools/workflows.ts` | Main-agent workflow design, launch requests, run inspection and scoped skill reads |
+| `src/app/tools/workflows.ts` | Main-agent Issue queries, workflow design, launch requests, run inspection and scoped skill reads |
 | `src/app/tools/main.ts` | The main Session's tools |
 | `src/app/tools/executor.ts` | An Executor Session's tools |
 | `src/workflow-resolution.ts` | Shared reference lookup, dependency and inheritance resolution for the panel and compiler |
@@ -398,6 +403,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
+| `src/client/gitlab.tsx` | GitLab accounts, repository matching, issue filters and details |
 | `src/client/jira.tsx` | Jira account management, project discovery and JQL binding form |
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
 | `src/client/stages.tsx` | Project stage overrides, history and role/module binding editor |
@@ -409,7 +415,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/workflow-form.tsx` | Step editor, dependencies, isolated role and module customizations |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
 | `src/client/workflows.tsx` | Shared task dispatch, workflow editor, plan approval, node progress and history |
-| `src/client/github-markdown.tsx` | GitHub issue Markdown, sanitized links, tables and task lists |
+| `src/client/github-markdown.tsx` | GitHub and GitLab issue Markdown, sanitized links, tables and task lists |
 | `src/client/issues.tsx` | Local issue list, editor, dispatch and delivery history |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
@@ -470,6 +476,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/timeline.spec.ts` | A Thread's pages and a Trigger's neighbours by time and then id, with every received Trigger's time in one form |
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/panel-issues.spec.tsx` | Local issue panel navigation and separate dispatch actions |
+| `tests/gitlab-issues.spec.ts` | GitLab project isolation, sync, filter and identity tests |
 | `tests/jira-issues.spec.ts` | Jira membership, scoped searches, identity and incremental cache tests |
 | `tests/github-issues.spec.ts` | Snapshot persistence, freshness, access control, pagination and scheduler regressions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |

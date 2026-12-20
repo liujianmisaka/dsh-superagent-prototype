@@ -114,7 +114,7 @@ Start the existing multi-project profile after rebuilding. Skip initialization. 
    ```
 
    On Linux, set `export GH_CONFIG_DIR="$HOME/.config/gh-superagent-bot"` before the same login and identity checks. Use a shell without token overrides. SuperAgent clears inherited GitHub token variables for managed requests.
-2. In **Superagent → GitHub accounts**, enter a label, the CLI executable and the absolute configuration directory. Verify the login. Credentials stay with the CLI. If a login expires, sign back in as the same user in the same directory and verify again. You can remove an account after unbinding its projects and restarting. Removal leaves the CLI login intact.
+2. In **Projects and accounts → Accounts → GitHub accounts**, enter a label, the CLI executable and the absolute configuration directory. Verify the login. Credentials stay with the CLI. If a login expires, sign back in as the same user in the same directory and verify again. You can remove an account after unbinding its projects and restarting. Removal leaves the CLI login intact.
 3. In **Add project**, enter the local checkout path, choose **GitHub Issue** and confirm the account. SuperAgent reads the repository name from the local Git `origin` (GitHub.com HTTPS or SSH). If no `origin` exists, enter `owner/repo` manually. For an existing project choose **Configure source** without adding the checkout again. The account needs push permission. Multiple projects can use one account. A repository belongs to one project to keep issue histories distinct. Update your local base before starting work.
 4. Open **GitHub Issue**, select an issue or search by number, then choose **Dispatch task → Workflow**. Preview a template and approve the plan. Changes to the title, body or open state can invalidate a plan. Review results in the panel. Create or edit issues and post public comments on GitHub. Panel dispatch and workflow output stay local. Work runs in local worktrees without automatic push or pull request creation. For native mention handling, configure the project's GitHub source allowlist. Native replies use its bound account.
 5. To change an existing project's account or source, finish outstanding work, choose **Configure source**, save and restart the instance before sending new work. Dispatch for this project pauses until restart. Local data stays in `projects/<id>`, GitHub data in `github-projects/<id>` under the state directory. Each has its own settings, sessions, issues and run history. Switching back restores that source. To use a different GitHub repository, register a different checkout as a new project.
@@ -135,11 +135,41 @@ Open **GitHub Issue** to read the project's SQLite snapshots. The first visit st
 
 The management API accepts `POST projects/remove` with the selected project header and matching `id`. Use `POST projects/detect` with `path` to read the local GitHub repository name. Use `POST projects/accounts` with `kind: "add"`, `name`, `cli` and `configDir`, or `kind: "check"` or `"remove"` with `id`. Pass `github: {accountId, repository}` when creating a project. Send `PUT projects/source` with that field or `github: null` and the target project header to change the binding.
 
+### GitLab
+
+In a multi-project profile, each checkout has one Issue source. GitLab.com and self-managed instances use read-only REST v4 requests. No GitHub or GitLab CLI is required. The panel never posts comments, changes status, opens merge requests or starts pipelines. Dispatch, conversations and approvals stay local.
+
+1. Open **Projects and accounts → Accounts → GitLab accounts** on loopback or HTTPS. Enter a label, the HTTPS site root (such as `https://gitlab.com` or `https://git.example.org:8443/gitlab`) and a personal, project or group access token with [read_api](https://docs.gitlab.com/security/tokens/access_token_scopes/). Omit `/api/v4`. The token identity needs access to the project and its issues. For enterprise TLS, configure the host's trusted CA bundle before starting Harness. The client rejects redirects, including SSO login pages. **Check login** tests the account. Token updates must identify the same user.
+2. In **Projects → Add project** or **Configure source**, select **GitLab Issue**. Choose the account and verify the project inferred from the local Git origin. HTTPS and SSH addresses can include nested groups. For mirrors or missing origins, enter the numeric project ID or full path such as `team/tools/editor`, or search your memberships. Verify the selection before saving. A source change on an existing checkout requires idle work and a restart. The site and numeric project ID are reserved for that checkout to protect history.
+3. Under **Sync scope and dispatch rules**, choose required and excluded labels, issue types, milestone or assignee (`me` means the token identity). Lists use commas. Confidential issues are excluded by default. Opting in allows content to enter the local database, model context, conversation and workflow history. Reducing scope hides previous snapshots from the active issue list. Existing local history is retained. Use separate profiles and OS users across trust boundaries.
+4. Open **GitLab Issue**. Search by title, description, `#37` or the bound project's issue URL. Combine filters such as `label:"some bug" assignee:me milestone:"Release 1" state:opened`. The number is the project's IID. Background refresh updates the persistent cache. Older pages load progressively, with keyset or offset pagination. Periodic reconciliation removes missing issues from the active view. A network failure leaves cached results available for browsing. An access failure locks the affected snapshots. Projects on the same site share a refresh budget and rate-limit cooldown.
+5. Choose **Dispatch task → Direct** or **Workflow**. Only open issues in non-archived projects that satisfy all dispatch conditions are eligible. The host verifies identity, scope, revision and availability before dispatch, approval and each new workflow batch. An active issue cannot be dispatched from a second checkout on the same instance. If a plan becomes stale, cancel and preview a new plan. Pause and cancel are local operations.
+
+The profile stores snapshots under `gitlab-projects/<id>` and credentials under `gitlab-credentials`. Windows uses CurrentUser DPAPI. Unix stores plaintext with directory mode 0700 and file mode 0600. Protect backups and the host OS account. Unbind projects and restart before removing a bound account.
+
+The management API accepts `POST projects/gitlab/accounts` with `kind` set to `add` (name, site, token), `check`, `rotate` or `remove` (id, plus token for rotation). Use `POST projects/gitlab/detect` with `path`, or `POST projects/gitlab/discover` with `accountId`, `query` and one-based `page`. Send this field to `POST projects` alongside the local path and name, or to `PUT projects/source` for the selected project.
+
+```json
+{
+  "gitlab": {
+    "accountId": "<registered account UUID>",
+    "project": "team/tools/editor",
+    "filters": {
+      "labels": ["Backend"], "exclude": ["blocked"], "types": ["issue"],
+      "assignee": "me", "milestone": "Release 1", "confidential": false,
+      "dispatchLabels": ["ready"], "assignedToMe": true
+    }
+  }
+}
+```
+
+All filters are optional. Across Issue sources, the project's main agent can use `issue_list`, `issue_search`, `issue_read` and `issue_status`. Pass the returned numeric ID as `issueId`. Remote results may be partial while sync is pending. The queries do not dispatch work. `workflow_run` reserves an issue for manual approval. Execution agents have no access to these management tools.
+
 ### Jira Cloud and Data Center
 
 Use a multi-project profile. Each checkout uses one Issue source. Jira only reads project metadata and issues. Dispatch, conversations, approvals, worktrees and deliveries stay local. SuperAgent does not post comments, create issues, change Jira status or automatically dispatch incoming issues.
 
-1. In **Projects and accounts → Jira accounts**, verify and add a user. Enter credentials through the loopback panel or HTTPS. Use an account with read access to the intended projects. Verify login again or update the token in place when it expires.
+1. In **Projects and accounts → Accounts → Jira accounts**, verify and add a user. Enter credentials through the loopback panel or HTTPS. Use an account with read access to the intended projects. Verify login again or update the token in place when it expires.
    - For **Cloud**, enter the site root such as `https://team.atlassian.net`, the Atlassian email and an API token. Check **Scoped API token** for tokens that use the Atlassian gateway. SuperAgent resolves the tenant before sending credentials. This profile is for private operator-run use. Review [Atlassian's authentication requirements](https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/) before distribution.
    - For **Data Center**, enter the HTTPS base including any context path, such as `https://jira.example.org/jira`, and a [personal access token](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html). SSO redirects are rejected. If the site uses an enterprise CA, configure Node's trusted CA certificates before startup.
 2. **Add project** with a local Git checkout or use **Configure source** on an idle project. Select **Jira Issue**, choose an account, then load the project list or enter a key such as `ME`. No GitHub origin or CLI is required. An existing binding change pauses dispatch until restart.
@@ -194,7 +224,7 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 
 Use the **Workflows** tab for [v2 roles, contracts, reusable modules, versioning and simulations](workflow-templates.md). The existing v1 editor and saved plans below remain available.
 
-Open a local, GitHub or Jira issue and choose **Dispatch task → Workflow**. Switching between Direct and Workflow preserves the additional instructions until you submit. The workflow captures these instructions separately from the issue body and passes them to the planner and each task. Previewing a plan reserves the issue for that workflow. Finish or cancel it before dispatching again. Pending direct requests and open tickets also prevent starting a workflow. An open direct ticket accepts new follow-up instructions. **Add comment** on a local issue saves a note without dispatching.
+Open a local, GitHub, GitLab or Jira issue and choose **Dispatch task → Workflow**. Switching between Direct and Workflow preserves the additional instructions until you submit. The workflow captures these instructions separately from the issue body and passes them to the planner and each task. Previewing a plan reserves the issue for that workflow. Finish or cancel it before dispatching again. Pending direct requests and open tickets also prevent starting a workflow. An open direct ticket accepts new follow-up instructions. **Add comment** on a local issue saves a note without dispatching.
 
 GitHub descriptions support tables, task lists, code blocks, quotes and expandable details. Wide tables scroll within the description. Markdown image links open on demand to avoid background requests to third-party servers.
 

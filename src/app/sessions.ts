@@ -313,7 +313,7 @@ export class Sessions {
     const tools = readOnly ? ['read', 'read_image', 'glob', 'grep', 'skill'] : WORK_TOOLS
     const allow = tools.filter(name => agent.ctx.tools.get(name, parent))
     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(execution => {
-      if (managementTool(execution.name)) return 'Only the project main agent can manage workflows and query the skill library'
+      if (managementTool(execution.name)) return 'Only the project main agent can manage workflows and query issues or the skill library'
       if (workflow && execution.name.startsWith('orchestrator_') && !['orchestrator_read', 'orchestrator_report'].includes(execution.name))
         return 'Workflow tickets only read stage resources and report results'
       if (readOnly && ![...tools, 'orchestrator_read', 'orchestrator_report'].includes(execution.name))

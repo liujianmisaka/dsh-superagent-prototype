@@ -101,7 +101,7 @@ export function JiraBinding({ projects, value, change }: { projects: Catalog; va
       setPage({ ...result, items: [...items, ...result.items] })
     } catch (e) { report(errorText(e)) }
   })
-  if (!projects.jiraAccounts?.length) return <p className="dt-hint">{zh ? '请先在「Jira 账号」中验证并添加账号。' : 'Add a Jira account above first.'}</p>
+  if (!projects.jiraAccounts?.length) return <p className="dt-hint">{zh ? '请先在「账号管理 → Jira 账号」中验证并添加账号。' : 'Add a Jira account in Accounts first.'}</p>
   return <>
     <div className="dt-filters">
       <label className="dt-field">{zh ? '绑定账号' : 'Bound account'}

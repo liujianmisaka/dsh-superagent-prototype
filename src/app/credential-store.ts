@@ -1,4 +1,4 @@
-/** Profile-local Jira credentials. Neither command arguments nor the catalog contain tokens. */
+/** Profile-local service credentials. Neither command arguments nor the catalog contain tokens. */
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -24,15 +24,15 @@ function dpapi(value: string, operation: 'Protect' | 'Unprotect') {
 }
 
 /** Windows DPAPI CurrentUser or a private, owner-only file on Unix. */
-export class JiraSecrets {
-  constructor(private readonly root: string) {}
+export class CredentialStore {
+  constructor(private readonly root: string, private readonly service: 'jira' | 'gitlab') {}
   private async file(id: string) {
-    if (!/^[a-f0-9-]{36}$/.test(id)) throw new ProjectError('Invalid Jira credential ID')
-    const folder = join(this.root, 'jira-credentials')
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw new ProjectError('Invalid Provider credential ID')
+    const folder = join(this.root, this.service + '-credentials')
     await mkdir(folder, { recursive: true, mode: 0o700 })
     const info = await lstat(folder)
     if (!info.isDirectory() || process.platform !== 'win32' && (info.mode & 0o077 || info.uid !== process.getuid!()))
-      throw new ProjectError('Jira credential directory must be private to the service user')
+      throw new ProjectError('Provider credential directory must be private to the service user')
     return join(folder, id)
   }
   async put(id: string, secret: string) {
@@ -50,7 +50,7 @@ export class JiraSecrets {
       if (!info.isFile() || process.platform !== 'win32' && (info.mode & 0o077 || info.uid !== process.getuid!())) throw new Error()
       const value = await readFile(path, 'utf8')
       return process.platform === 'win32' ? await dpapi(value, 'Unprotect') : value
-    } catch { throw new ProjectError('Jira credential unavailable. Update the token for this account.') }
+    } catch { throw new ProjectError('Provider credential unavailable. Update the token for this account.') }
   }
   async remove(id: string) {
     await unlink(await this.file(id)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })

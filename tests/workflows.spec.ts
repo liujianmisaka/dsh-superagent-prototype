@@ -369,7 +369,7 @@ it('allows only a pending launch, protects both approval gates and denies worker
   const { generation } = await main('workflow_list')
   const tools = host.tools.get(host.runtime.masterId)!
   const names = ['workflow_list', 'workflow_read', 'workflow_save', 'workflow_validate', 'workflow_simulate',
-    'workflow_publish', 'workflow_run', 'workflow_status', 'skill_list', 'skill_read']
+    'workflow_publish', 'workflow_run', 'workflow_status', 'issue_list', 'issue_read', 'issue_search', 'issue_status', 'skill_list', 'skill_read']
   expect(names.every(name => tools.has(name))).toBe(true)
   expect(tools.has('workflow_approve')).toBe(false)
   expect(await main('workflow_status')).toMatchObject({ items: [{ id: 1, revision: 1 }] })

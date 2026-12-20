@@ -1,4 +1,5 @@
 /** Read-only Jira transport. Only the two search endpoints accept a POST. */
+import { issueJson } from './issue-http.ts'
 import { z } from 'zod'
 import { CliError } from '../infra/commands.ts'
 import { ProjectError } from './http.ts'
@@ -58,38 +59,8 @@ export function scopeJql(binding: JiraProject, extra = '') {
     (extra ? ' AND (' + extra + ')' : '') + ' ORDER BY updated DESC, key ASC'
 }
 
-async function json(url: string, signal: AbortSignal, authorization?: string, search?: object): Promise<unknown> {
-  const request = AbortSignal.any([signal, AbortSignal.timeout(20000)])
-  try {
-    const result = await fetch(url, {
-      signal: request, redirect: 'error', cache: 'no-store', method: search ? 'POST' : 'GET',
-      headers: { Accept: 'application/json', ...authorization && { Authorization: authorization },
-        ...search && { 'Content-Type': 'application/json' } },
-      body: search ? JSON.stringify(search) : undefined,
-    })
-    if (!result.ok) {
-      await result.body?.cancel()
-      const message = result.status === 401 || result.status === 403 ? 'Check the Jira token and permissions' :
-        result.status === 429 ? 'Jira rate limit' : result.status === 400 ? 'Invalid Jira query. Check JQL and field names' :
-          result.status === 404 ? 'Jira resource not found or inaccessible' : 'Jira request failed'
-      throw new CliError(message + ' (HTTP ' + result.status + ')', result.status)
-    }
-    if (!result.body) throw new SyntaxError()
-    const reader = result.body.getReader(), chunks: Uint8Array[] = []
-    let bytes = 0
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      if ((bytes += chunk.value.byteLength) > 16 * 1024 * 1024) { await reader.cancel(); throw new SyntaxError() }
-      chunks.push(chunk.value)
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  } catch (error) {
-    signal.throwIfAborted()
-    if (error instanceof CliError) throw error
-    if (error instanceof SyntaxError) throw new CliError('Invalid Jira response. Check the site URL and SSO configuration.', 422)
-    throw new CliError('Cannot reach Jira. Check the HTTPS address, TLS certificate and network.')
-  }
+async function json(url: string, signal: AbortSignal, authorization?: string, search?: object) {
+  return (await issueJson('Jira', url, signal, authorization ? { Authorization: authorization } : {}, search)).value
 }
 
 export async function tenant(site: string, signal: AbortSignal) {

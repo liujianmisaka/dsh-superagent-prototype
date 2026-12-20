@@ -28,7 +28,26 @@ function separateDetails(text: string) {
   }).join('\n')
 }
 
-export function GithubMarkdown({ text, url }: { text: string; url: string }) {
+function references(fragment: DocumentFragment, site: string, project: string) {
+  const walker = document.createTreeWalker(fragment, 4)
+  const nodes: Text[] = []
+  while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest('a,code,pre,kbd')) nodes.push(walker.currentNode as Text)
+  for (const node of nodes) {
+    const out = document.createDocumentFragment()
+    let offset = 0
+    for (const match of node.data.matchAll(/(?<![\w./])(?:[#!][1-9]\d*|@[a-zA-Z0-9_][\w.-]*\b)(?!\w)/g)) {
+      const ref = match[0]
+      const link = document.createElement('a')
+      link.href = ref[0] === '@' ? site + '/' + ref.slice(1) : project + '/-/' + (ref[0] === '!' ? 'merge_requests/' : 'issues/') + ref.slice(1)
+      link.textContent = ref
+      out.append(node.data.slice(offset, match.index), link)
+      offset = match.index + ref.length
+    }
+    if (offset) { out.append(node.data.slice(offset)); node.replaceWith(out) }
+  }
+}
+
+export function RepositoryMarkdown({ text, url, gitlab }: { text: string; url: string; gitlab?: string }) {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = root.current!
@@ -41,10 +60,12 @@ export function GithubMarkdown({ text, url }: { text: string; url: string }) {
         ALLOWED_ATTR: ['href', 'title', 'open', 'start', 'align', 'checked', 'type', 'colspan', 'rowspan'],
       })
       if (!fragment) throw new Error('Could not render Markdown')
+      const project = url.split('/-/issues/')[0]!
+      if (gitlab) references(fragment, gitlab, project)
       for (const link of fragment.querySelectorAll('a')) {
         const href = link.getAttribute('href')
         let target: URL | undefined
-        try { if (href) target = new URL(href, url) } catch { /* malformed link, keep its text */ }
+        try { if (href) target = new URL(gitlab && href.startsWith('/uploads/') ? project + href : href, url) } catch { /* malformed link, keep its text */ }
         if (!target || !['https:', 'http:'].includes(target.protocol)) { link.replaceWith(...link.childNodes); continue }
         link.href = target.href
         link.target = '_blank'
@@ -68,6 +89,6 @@ export function GithubMarkdown({ text, url }: { text: string; url: string }) {
       fallback.textContent = text
       element.replaceChildren(fallback)
     }
-  }, [text, url])
+  }, [text, url, gitlab])
   return <div className="dt-gh-body" ref={root} />
 }

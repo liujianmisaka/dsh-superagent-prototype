@@ -455,7 +455,7 @@ it('binds read-only Jira to two checkouts, checks identity and JQL on every laun
     failRead = 2 // The confirmation succeeds but the next batch cannot verify Jira.
     expect((await change('confirm')).status).toBe(200)
     await runtime.idle()
-    expect(runtime.workflows!.view(1).run).toMatchObject({ paused: true, jiraHold: true })
+    expect(runtime.workflows!.view(1).run).toMatchObject({ paused: true, remoteHold: true })
     expect(runtime.store.tickets.open()).toHaveLength(0)
     expect((await change('resume')).status).toBe(200)
     await runtime.idle()
@@ -472,5 +472,104 @@ it('binds read-only Jira to two checkouts, checks identity and JQL on every laun
     expect(fetchMock.mock.calls.every(([, init]) => new Headers(init?.headers).get('Authorization') === 'Bearer ' + token)).toBe(true)
     expect(paths.filter(p => p.endsWith('/issue/789')).length).toBeGreaterThan(5)
     expect(paths.every(path => /^\/jira\/rest\/api\/2\/(myself|project(\/APP)?|search|issue\/789)$/.test(path))).toBe(true)
+  } finally { vi.unstubAllGlobals() }
+}, 90000)
+
+it('binds two GitLab checkouts, scopes main agent reads and rechecks before dispatch and approval', async () => {
+  const site = 'https://git.example.org/gl', token = 'private-token-example'
+  const project = { id: 42, path_with_namespace: 'group/sub/app' }
+  const row = { id: 703, iid: 37, project_id: 42, title: 'Editor', description: 'Original', state: 'opened',
+    updated_at: '2026-01-01T00:00:00Z', confidential: false, labels: ['ready'] }
+  let user = 1, offline = false
+  const fetchMock = vi.fn<typeof fetch>(async url => {
+    if (offline) throw Error('offline')
+    const path = decodeURIComponent(new URL(String(url)).pathname)
+    if (path.endsWith('/user')) return Response.json({ id: user, username: 'bot' })
+    if (path.endsWith('/projects')) return Response.json([project])
+    if (path.endsWith('/projects/42') || path.endsWith('/projects/group/sub/app')) return Response.json(project)
+    if (path.endsWith('/projects/42/issues/37')) return Response.json(row)
+    if (path.endsWith('/projects/42/issues')) return Response.json([row])
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    const account = (body: object) => host.api('POST','projects/gitlab/accounts',body)
+    const result = await account({ kind: 'add', name: 'Team', site, token })
+    expect(result.status).toBe(200)
+    const id = String(result.body.id)
+    expect((await account({ kind: 'check', id })).status).toBe(200)
+    user = 2
+    expect((await account({ kind: 'rotate', id, token: 'incorrect' })).status).toBe(400)
+    user = 1
+    expect((await account({ kind: 'rotate', id, token })).status).toBe(200)
+    execFileSync('git', ['remote','add','origin','git@git.example.org:group/sub/app.git'], { cwd: repo, env: gitEnv() })
+    expect((await host.api('POST','projects/gitlab/detect',{ path: repo })).body).toEqual({
+      matches: [{ accountId: id, path: project.path_with_namespace }] })
+    expect((await host.api('POST','projects/gitlab/discover',{ accountId: id, query: 'app', page: 1 })).body)
+      .toEqual({ items: [{ id: 42, path: project.path_with_namespace }], more: false })
+    const gitlab = { accountId: id, project: project.path_with_namespace, filters: { dispatchLabels: ['ready'] } }
+    const added = await host.api('POST','projects',{ name: 'App', path: repo, gitlab })
+    expect(added.status).toBe(200)
+    const key = String(added.body.id)
+    expect((await account({ kind: 'remove', id })).status).toBe(400)
+    expect((await create('Keep local')).body.id).toBe(1)
+    expect((await host.api('PUT','projects/source',{ gitlab: { ...gitlab, project: 42 } })).body.restartRequired).toBe(true)
+    await host.stop()
+    host = await startRuntime(undefined,repo,state)
+    const catalog = (await host.api('GET','state')).body.projects
+    expect(JSON.stringify(catalog)).not.toContain(token)
+    expect(catalog).toMatchObject({ gitlabAccounts: [{ login: 'bot' }], items: [{ gitlab: { projectId: 42 } }, { gitlab: { projectId: 42 } }] })
+    const runtime = host.projects!.runtime(key)!
+    const issue = { issueId: 37 }
+    const tool = (name: string, data: object) => host.runTool(runtime.masterId, name, data)
+    expect(await tool('issue_read', issue)).toMatchObject({ issue: { title: 'Editor', external: { externalId: '703', key: '#37' } } })
+    expect(await tool('issue_list', {})).toMatchObject({ provider: 'GitLab', capabilities: { edit: false }, items: [{ id: 37 }] })
+    expect(await tool('issue_search', { query: 'label:ready' })).toMatchObject({ items: [{ id: 37 }] })
+    expect((await create('invalid',key)).status).toBe(409)
+    expect((await host.api('GET','issues/37',undefined,'default')).status).toBe(200)
+    expect(await tool('workflow_run', { ...issue, issueRevision: 1, reference: 'builtin:analysis@1',
+      generation: runtime.workflows!.library.generation() })).toMatchObject({ state: 'approval', dispatched: false })
+    expect(await tool('issue_status', issue)).toMatchObject({ approvalRequired: true })
+    expect(await tool('workflow_status', issue)).toMatchObject({ gitlab: { externalId: '703' } })
+    const change = (kind: string) => {
+      const run = runtime.workflows!.view(37).run!
+      return host.api('POST','issues/37/workflow',{ kind, revision: run.revision, runId: run.id },key)
+    }
+    const send = () => host.api('POST','issues/37',{ requestId: crypto.randomUUID(),
+      action: { kind: 'send', revision: host.projects!.runtime('default')!.issues!.issue(37).revision, text: '' } },'default')
+    expect((await send()).body.error).toMatch(/another project/)
+    row.description = 'Updated'
+    expect((await change('confirm')).status).toBe(409)
+    expect(runtime.store.tickets.open()).toHaveLength(0)
+    offline = true
+    expect((await change('cancel')).status).toBe(200)
+    expect((await send()).status).not.toBe(200)
+    offline = false
+    const launch = () => tool('workflow_run', { ...issue, issueRevision: runtime.issues!.issue(37).revision,
+      reference: 'builtin:analysis@1', generation: runtime.workflows!.library.generation() })
+    expect(await launch()).toMatchObject({ state: 'approval', dispatched: false })
+    expect((await change('confirm')).status).toBe(200)
+    await runtime.idle()
+    const ticket = runtime.workflows!.view(37).run!.nodes[0]!.attempts[0]!.ticket
+    await vi.waitFor(() => expect(host.agents.has('worker-' + ticket)).toBe(true), { timeout: 10000 })
+    await host.runTool('worker-' + ticket, 'orchestrator_report', { state: 'ready',
+      summary: JSON.stringify({ summary: 'Reviewed', recommendations: [] }) })
+    await runtime.idle()
+    expect(runtime.workflows!.view(37).run!.state).toBe('completed')
+    row.labels = []
+    expect((await send()).status).toBe(409)
+    expect((await send()).status).toBe(409)
+    row.labels = ['ready']
+    expect((await send()).status).toBe(409)
+    expect((await send()).status).toBe(200)
+    user = 2
+    expect((await account({ kind: 'check', id })).status).toBe(400)
+    for (const name of ['default',key])
+      expect(host.projects!.runtime(name)!.issues!.list('','',0)).toMatchObject({ items: [], sync: { blocked: true } })
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(String(url).startsWith(site + '/api/v4/')).toBe(true)
+      expect(String(url)).not.toContain(token)
+      expect(init?.method).toBe('GET')
+    }
   } finally { vi.unstubAllGlobals() }
 }, 90000)
