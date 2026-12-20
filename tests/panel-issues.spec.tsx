@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
+import { defaultTemplate } from '../src/workflow.ts'
 import { zh } from '../src/client/locales.ts'
 import { usePanel, mount, click, type, text, field } from './fixtures/panel.tsx'
 import { server } from './fixtures/panel-server.ts'
@@ -28,6 +29,23 @@ it('adds a project, scopes panel requests to it and switches back to Default', a
   await type(field<HTMLSelectElement>(zh['projects.current']), 'default')
   expect(text()).toContain('/home/Default')
   expect(server.requests.findLast(r => r.path.startsWith('issues?'))?.project).toBe('default')
+})
+it('edits project workflow templates and requests planning only on explicit action', async () => {
+  server.setup.local = true
+  server.workflow = { templates: [{ template: defaultTemplate, revision: 0 }], history: [], run: undefined }
+  await mount()
+  await click(zh['tab.issues'])
+  await click(zh['issues.create'])
+  await type(field<HTMLInputElement>(zh['issues.title']), 'Add audit')
+  await click(zh.save)
+  await click(zh['workflow.title'])
+  await click(zh['workflow.edit'])
+  expect(text()).toContain(zh['workflow.hint'])
+  await click(zh.save)
+  await click(zh['workflow.auto'])
+  expect(server.requests.filter(r => r.path === 'issues/1/workflow' && r.body).map(r => r.body)).toMatchObject([
+    { kind: 'save', template: { id: 'feature' } }, { kind: 'start', auto: true, issueRevision: 1 },
+  ])
 })
 it('saves a draft separately from commenting and dispatching', async () => {
   server.setup.local = true

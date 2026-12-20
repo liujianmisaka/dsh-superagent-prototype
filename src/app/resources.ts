@@ -30,6 +30,8 @@ export const RESOURCES: readonly { name: string; holds: string; executor?: true 
   { name: 'decision/<id>', holds: 'one decision with its audit' },
   { name: 'ticket/<id>', holds: 'a ticket\'s card, the trigger, decision and threads it is tied to, its latest assignments with the start of each '
     + 'report, and its inputs, newest first', executor: true },
+  { name: 'ticket/<id>/workflow', holds: 'workflow stage input JSON, including issue, task and dependency results (workflow tickets only)', executor: true },
+  { name: 'ticket/<id>/changes', holds: 'integrated changes before this stage (workflow tickets only)', executor: true },
   { name: 'ticket/<id>/assignment', holds: 'its assignment text', executor: true },
   { name: 'ticket/<id>/assignments', holds: 'its assignments, newest first, with the start of each report', executor: true },
   { name: 'ticket/<id>/inputs', holds: 'its inputs, newest first', executor: true },
@@ -279,7 +281,13 @@ const ROUTES: readonly Route[] = [
       if (!report) throw new Error('Unknown assignment report')
       body = report.summary
     } else if (part !== undefined) throw new Error('Unknown context resource')
-    else if (section === 'assignment') body = ticket.execution?.assignment ?? ''
+    else if (section === 'workflow' || section === 'changes') {
+      const workflow = host.store.get(KV.workflows.binding(id))
+      if (!workflow) throw new Error('Not a workflow ticket')
+      const { originalBase, base } = workflow.input
+      body = section === 'workflow' ? JSON.stringify(workflow.input) : await host.commands.withSignal(signal).git(
+        ['diff', '--no-ext-diff', '--no-textconv', '--no-color', originalBase, base, '--'], host.commands.repository)
+    } else if (section === 'assignment') body = ticket.execution?.assignment ?? ''
     else if (section === 'result') body = latestReport(ticket)?.summary ?? ''
     else if (section === 'transcript') {
       body = (await transcript(host, id)).flatMap((event, index) => {

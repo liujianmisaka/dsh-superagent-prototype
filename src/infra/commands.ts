@@ -68,6 +68,10 @@ export class Commands {
     return this.deployment.github.cli
   }
   get repository(): string { return this.deployment.repository }
+  /** Run plumbing against a private index, keeping the current checkout and process environment intact. */
+  withGitIndex(path: string): Commands {
+    return new Commands(this.resolved, { ...this.environment, GIT_INDEX_FILE: path }, this.signal)
+  }
   withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
   async run(program: string, args: string[], cwd?: string): Promise<string> {
     try {

@@ -1,6 +1,7 @@
 /** Executor Session tools for reading ticket context, acknowledging requests, managing threads, handing back out-of-scope triggers, and reporting status. */
 import { z } from 'zod'
 import { liveTicket, type EngineForExecutor, type Ticket } from '../../core/index.ts'
+import { KV } from '../../kv.ts'
 import { IM_WORDS } from '../../infra/text.ts'
 import { claimPull, readPull } from '../../sources/github-pull.ts'
 import type { SourceContext } from '../../sources/host.ts'
@@ -95,7 +96,7 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
           head = await git('rev-parse', 'HEAD')
         }
         const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
-        // Claim the PR, record the report, and queue the relay atomically so a rejected PR claim or invalid report leaves no partial state, and a recorded report always reaches the main Session.
+        // Claim the PR, record the report, and queue the relay atomically so a rejected PR claim or invalid report leaves no partial state, and ordinary ticket reports always reach the main Session.
         return host.store.atomic(() => {
           if (head && host.store.tickets.get(ticketId)?.assignments.at(-1)?.id !== current.assignments.at(-1)?.id) throw new Error('Assignment changed during verification')
           const refused = pull && claimPull(host.github, ticketId, pull)
@@ -105,7 +106,8 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
             ...(args.reply_to_trigger_id ? { answers: args.reply_to_trigger_id } : {}) }
           const updated = host.engine.report(ticketId, report)
           if (head) host.localDelivery?.(current, head, args.summary)
-          const relay = reportRelay(updated, report)
+          // Workflow results are consumed directly by the DAG and have no external reply channel.
+          const relay = host.localDelivery && host.resources.store.get(KV.workflows.binding(ticketId)) ? undefined : reportRelay(updated, report)
           if (relay) host.sessions.relay(relay.id, relay.text)
           const notification = relay ? 'orchestrator' : 'internal_only'
           return { reported: true, notification, ...(updated.attention ? { attention: updated.attention } : {}) }

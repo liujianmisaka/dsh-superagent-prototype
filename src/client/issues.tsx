@@ -4,6 +4,7 @@ import type { Issue, IssueRequest } from '../app/issues.ts'
 import { randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
+import { WorkflowPanel } from './workflows.tsx'
 import { MarkdownLite } from './widgets.tsx'
 
 export function IssuesPage({ id }: { id?: string }) {
@@ -115,6 +116,7 @@ function Detail({ id }: { id: string }) {
         <span className="dt-hint">{data.pending && t('issues.pending')} {t('issues.keep')}</span>
       </div>}
     </section>
+    <WorkflowPanel key={id} issue={issue} />
     {tickets.map(ticket => <section key={ticket.id} className="dt-section">
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>

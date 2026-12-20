@@ -319,6 +319,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
 | `src/app/projects.ts` | Local project catalog, shared worker environment and fair scheduling |
+| `src/app/workflows.ts` | Project templates, snapshots, DAG scheduling and durable worker handoffs |
 | `src/app/issues.ts` | Local issue management, conversation context, policy and channel delivery |
 | `src/app/store.ts` | The Store, and `Receipt`, a message of the outbox |
 | `src/app/store-read.ts` | `storeReads`: the Store's read queries for the views, the tools and the Sources' polls, which never write |
@@ -345,6 +346,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/tool.ts` | The `Tool` type, `readTool`, the `orchestrator_read` of both roles, and `AcknowledgementSchema` |
 | `src/app/tools/main.ts` | The main Session's tools |
 | `src/app/tools/executor.ts` | An Executor Session's tools |
+| `src/workflow.ts` | Workflow v1 contracts, graph validation and path scope rules |
 | `src/extensions.ts` | Stage identifiers and ordered composition of built-in, plugin and project skills |
 | `src/lan.ts` | Private IPv4 validation and local interface selection for both launchers |
 | `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
@@ -383,6 +385,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
 | `src/client/extensions.tsx` | Per-project stage overrides, plugin imports and revision restore |
+| `src/client/workflows.tsx` | Workflow editor, plan approval, node progress and history |
 | `src/client/issues.tsx` | Local issue list, editor, dispatch and delivery history |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
@@ -444,6 +447,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/panel-issues.spec.tsx` | Local issue panel navigation and separate dispatch actions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |
+| `tests/workflows.spec.ts` | Real Git workflow integration, approvals, recovery and isolation |
 | `tests/local.spec.ts` | Local mode startup, dispatch, real Git worktrees and results |
 | `tests/store.spec.ts` | Repositories and their working sets, in SQLite as in memory, the kv area, with every key of `KV` spelled only in `src/kv.ts` and the migration, settings history and queries |
 | `tests/prompts.spec.ts` | Prompt validation, assembly and versions |

@@ -8,6 +8,7 @@ export interface PassesHost {
   readonly effects: Pick<Effects, 'kick' | 'idle'>
   readonly health: HealthEntry
   readonly lifetime: AbortSignal
+  advance?(): Promise<void> | undefined
   configured(): boolean
   closing(): boolean
 }
@@ -65,5 +66,6 @@ export class Passes {
     if (this.host.closing()) return
     // While processing is paused, the Engine only records the pause on active Evals so they do not expire.
     this.host.engine.evaluateDue()
+    if (!this.host.closing()) await this.host.advance?.()
   }
 }

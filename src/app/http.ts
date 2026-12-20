@@ -7,6 +7,7 @@ import type { ProjectContext } from './projects.ts'
 import { STAGES } from '../extensions.ts'
 import { ExtensionConflict, ExtensionError, parsePlugin, discoverPlugins } from './extensions.ts'
 import type { Commands } from '../infra/commands.ts'
+import type { Workflows } from './workflows.ts'
 import { IssueConflict, type LocalIssues } from './issues.ts'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
@@ -51,6 +52,7 @@ export interface HttpHost {
   readonly executor: Pick<DshExecutor, 'activeCount'>
   readonly health: Record<string, Health>
   readonly issues?: LocalIssues
+  readonly workflows?: Workflows
   readonly machine: Machine
   readonly masterId: string
   /** Resolves once startup finishes or setup determines what is still missing. */
@@ -170,6 +172,10 @@ function routes(runtime: HttpHost): Routes {
     if (!runtime.issues) throw new RouteError(404, 'Local issues are disabled')
     return runtime.issues
   }
+  const workflows = () => {
+    if (!runtime.workflows) throw new RouteError(404, 'Local workflows are disabled')
+    return runtime.workflows
+  }
   const projects = () => {
     if (!runtime.project) throw new RouteError(404, 'Multi-project mode is disabled')
     return runtime.project.manager
@@ -178,6 +184,8 @@ function routes(runtime: HttpHost): Routes {
   return {
     'POST projects': async ({ body }) => projects().add(await body()),
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
+    'GET issues/:id/workflow': ({ params, query }) => workflows().view(issueId.parse(params.id), query.run),
+    'POST issues/:id/workflow': async ({ params, body }) => workflows().change(issueId.parse(params.id), await body(512 * 1024)),
     'GET issues': ({ query }) => issues().list(query.q ?? '', query.state ?? '', offset.parse(query.offset)),
     'GET issues/:id/diff/:ticket/:head': ({ params }) => issues().diff(issueId.parse(params.id), params.ticket, params.head),
     'GET issues/:id': ({ params, query }) => issues().detail(issueId.parse(params.id), offset.parse(query.offset)),

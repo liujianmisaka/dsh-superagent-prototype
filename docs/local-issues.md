@@ -133,7 +133,42 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 2. Choose **Assign current issue** with an empty message to submit the current title and description. With text in the input, **Send to agent** submits that text as the instruction. Each explicit submission snapshots the Git base commit and passes through the existing policy and routing logic. The local source starts with `operator` allowed. Removing it disables dispatch. Pausing processing queues work.
 3. Open the linked ticket to inspect the session, retry or stop it. A new ticket starts from the submitted revision. Uncommitted files in the original working tree are excluded. An attached follow-up continues the ticket's existing worktree. The local mode uses its built-in worktree preparation.
 4. Review the worker's summary, branch, directory and recorded commit. For code changes the worker must commit before reporting ready. Expand the commit in the panel to view its diff or copy a Git command for the full patch. Analysis tasks may finish with an unchanged HEAD. Review and merge manually. Keep any worktree with unreviewed changes.
-5. Closing an issue blocks new dispatches and preserves comments and pending deliveries. It does not cancel existing tickets. Reopening creates no work until another explicit send.
+5. Closing an issue blocks new dispatches and preserves comments and pending deliveries. It does not cancel existing tickets. For direct assignment, reopening creates no work until another explicit send. In an approved workflow, reopening allows queued nodes to resume.
+
+## Smart workflows
+
+Open **Issues → an existing local issue → Smart workflow**. This is optional in both single-project and multi-project local profiles. The existing **Assign current issue** action still routes an ordinary ticket. GitHub and Feishu routing stay separate.
+
+1. Select the default Feature template or **Edit template and roles**. The JSON editor starts with a complete example. Change its `id` to save a new project template. Saving a template does not start work.
+2. Choose **Plan with an agent** for automatic decomposition in a read-only worker, or **Plan from template** to open the template tasks immediately. A real model is required for planning with an agent and for running tasks. Each issue can have one active run.
+3. Check the proposed task array, particularly the role, dependencies, acceptance criteria and write paths. Edit the array if needed and choose **Approve and run**. No implementation starts before this step. Issue edits and later changes to templates or skills apply to new runs. To change a running plan, cancel it and start another.
+4. Follow the node links to their executor sessions. **Execution snapshot** shows the original issue, template, skills, model defaults, prompt and policy revisions, approved tasks, attempts and commit IDs. Select earlier runs from the history menu.
+5. Inspect the final changes with the displayed `git diff` command. The workflow never pushes or merges into your checkout. Keep the local refs and worktrees until you have reviewed the results.
+
+### Template and stage contracts
+
+Use `apiVersion: 1`, a project-unique `id`, a display `name`, a read-only `planner` role ID, `parallelism` from 1 to 16, `roles` and `tasks`. Role and task IDs start with a lowercase letter and allow lowercase letters, digits and hyphens up to 40 characters. The task ID `planner` is reserved.
+
+A role has `id`, `instructions`, `access` (`read` or `write`) and a nonempty `skills` list of project stage names. Choose from `analysis`, `planning`, `design`, `implementation`, `testing`, `review`, `refactor`, `documentation` and `delivery`. The selected skills include enabled plugin and project overrides. Optional `model` accepts `provider`, `model` and optional `reasoningEffort` using the configured Harness identifiers. Otherwise the executor model setting at start applies, falling back to Harness selection when unset.
+
+Each task has `id`, `title`, `role`, `contract`, `dependsOn` (task IDs), `writes` (literal relative files or directories, or `*` for the entire repository) and `acceptance` (nonempty list of criteria). Use forward slashes even on Windows. A plan has 1–16 nodes. Validation rejects cycles, unknown dependencies and incompatible permissions.
+
+Workers read `ticket/<id>/workflow` through `orchestrator_read`. The v1 JSON input includes the issue, run and attempt, task and role, original and current base commits, previous attempt and direct dependency outputs. `ticket/<id>/changes` returns a paginated diff from the original base. Report `ready` with a JSON string in `orchestrator_report.summary` matching the output shape below. Invalid reports leave the ticket open for correction.
+
+| Contract | Access | Required JSON output |
+| --- | --- | --- |
+| `plan.v1` | Read | `{"tasks":[...]}` using the template's roles |
+| `analysis.v1` | Read | `{"summary":"...","recommendations":[]}` |
+| `code.v1` | Write | `{"summary":"...","checks":["command and result"]}` with committed changes |
+| `review.v1` | Read | `{"summary":"...","verdict":"approve","findings":[]}` or verdict `changes_requested` |
+
+### Scheduling and recovery
+
+Independent nodes may run in parallel up to the run, project and global limits. Overlapping write paths are serialized, including parent directories and case variants. Each attempt uses a separate ticket, session and Git worktree. New nodes start at the latest verified integration commit, which includes all completed dependencies and may include other completed work. A read-only role has restricted tools and must keep its original HEAD. Write roles must produce linear commits within their approved scope. The host checks the resulting path diff before integration. These controls do not provide an OS sandbox.
+
+Divergent task branches use a three-way merge in a temporary index. Integration uses Git objects and local refs under `refs/superagent/runs/`. A conflict, unexpected path, failed worker or requested review change blocks that node and its dependants. Other independent work may proceed. Check the error and the original ticket before choosing **Retry task**. A retry starts a new worktree from the latest integrated commit with the previous attempt recorded. It does not copy uncommitted edits. A review that needs new implementation work requires a revised plan or manual changes.
+
+**Pause dispatch** holds new nodes. Already dispatched tickets can continue. **Cancel workflow** stops unfinished tickets and keeps history. After a restart the runtime reopens recorded tickets and pending deliveries. The database transaction that creates each ticket also records its attempt. Resume a paused run explicitly. Back up both the project state directory and the Git repository, including local refs.
 
 ## Operational limits
 

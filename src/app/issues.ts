@@ -63,7 +63,8 @@ export class LocalIssues {
       .all(state, state, query, query.replace(/^#/, ''), offset)
     return { items: rows.slice(0, 50) as unknown as Omit<Issue, 'body'>[], more: rows.length > 50 }
   }
-  private issue(id: number): Issue {
+  enabled(): boolean { return this.host.enabled() && !!allowedSender(this.store.settings(), actor) }
+  issue(id: number): Issue {
     const issue = this.store.db.prepare('SELECT * FROM local_issue WHERE id=?').get(id)
     if (!issue) throw new IssueConflict('Issue not found')
     return issue as unknown as Issue

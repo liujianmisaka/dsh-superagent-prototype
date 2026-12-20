@@ -2,6 +2,7 @@
  * Typed key-value store keys and key families grouped by the single component that owns and writes each family.
  * Readers and writers refer to a record by its entry here so each key is spelled once with its value type.
  */
+import type { WorkflowBinding, SavedTemplate } from './app/workflows.ts'
 import type { ExtensionVersion } from './app/extensions.ts'
 import type { PromptVersion } from './app/prompts.ts'
 import type { SettingsVersion } from './app/store.ts'
@@ -26,6 +27,7 @@ export const KV = {
   settings: { revision: record<number>('settings-revision'),
     block: family<number, [block: SettingsSave]>('settings-block-revision:'),
     version: family<SettingsVersion, [revision: number]>('settings-version:') },
+  workflows: { templates: record<SavedTemplate[]>('workflow-templates'), binding: family<WorkflowBinding>('workflow-ticket:') },
   extensions: { revision: record<number>('extensions-revision'), version: family<ExtensionVersion, [revision: number]>('extensions-version:') },
   /** Prompts: current revision and saved prompt versions. */
   prompts: { revision: record<number>('prompt-revision'), version: family<PromptVersion, [revision: number]>('prompt-version:'),

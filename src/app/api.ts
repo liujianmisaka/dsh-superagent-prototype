@@ -4,6 +4,8 @@ import type { Extensions, ExtensionVersion, discoverPlugins } from './extensions
 import type { Plugin, Stage, ExtensionConfig } from '../extensions.ts'
 import type { PromptConfig, Prompts } from './prompts.ts'
 import type { PromptsView, StateView, TicketPageView } from './http.ts'
+import type { Workflows } from './workflows.ts'
+import type { WorkflowAction } from '../workflow.ts'
 import type { IssueRequest, LocalIssues } from './issues.ts'
 import type { HistoryView } from './settings-history.ts'
 import type { OverviewView } from './views/overview.ts'
@@ -23,6 +25,8 @@ type Delivery = 'injected' | 'pending'
 export interface Api {
   'POST projects': { body: { name: string; path: string; ref: string }; response: { id: string } }
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
+  'GET issues/:id/workflow': { query: { run?: string }; response: ReturnType<Workflows['view']> }
+  'POST issues/:id/workflow': { body: WorkflowAction; response: { ok: boolean } }
   'GET issues': { query: { q: string; state: string; offset: number }; response: ReturnType<LocalIssues['list']> }
   'GET issues/:id/diff/:ticket/:head': { response: Awaited<ReturnType<LocalIssues['diff']>> }
   'GET issues/:id': { query: { offset: number }; response: ReturnType<LocalIssues['detail']> }

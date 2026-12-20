@@ -39,6 +39,7 @@ import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { Passes } from './passes.ts'
+import { Workflows } from './workflows.ts'
 import { LocalIssues, bindLocalStore } from './issues.ts'
 import type { ProjectContext } from './projects.ts'
 import { Setup } from './setup.ts'
@@ -62,6 +63,7 @@ const now = (): string => new Date().toISOString()
  */
 export class Runtime extends Service implements SourceHost {
   readonly issues?: LocalIssues
+  readonly workflows?: Workflows
   readonly store: Store
   readonly setup: Setup
   readonly prompts: Prompts
@@ -161,13 +163,16 @@ export class Runtime extends Service implements SourceHost {
       // Update the `evals` health entry on every pass if an evaluation failed as unavailable within the last hour.
       const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })
       const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
-      const passes = this.passes = new Passes({ engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
+      const passes = this.passes = new Passes({ advance: () => this.workflows?.advance(), engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
         health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
       this.toolHost = { ...machine.localRepository ? {
-        localDelivery: (ticket: Ticket, head: string, summary: string) => this.issues!.recordDelivery(ticket, head, summary),
+        localDelivery: (ticket: Ticket, head: string, summary: string) => {
+          this.workflows!.accept(ticket, head, summary)
+          this.issues!.recordDelivery(ticket, head, summary)
+        },
       } : {}, context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
         requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
@@ -177,6 +182,7 @@ export class Runtime extends Service implements SourceHost {
           scope: project ? masterId : undefined, engine, enabled: () => setup.configured() && !this.closing() && !!sources.instance('local')?.enabled,
           requestPass: () => passes.request(),
         })
+        this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request())
         this.disposers.push(sources.register(this.issues.kind()))
       }
       this.ready = Promise.resolve().then(() => this.initialize())
@@ -237,7 +243,7 @@ export class Runtime extends Service implements SourceHost {
   httpHost(): HttpHost {
     const runtime = this
     const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
-    return { project: this.project, commands: this.commands, store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, issues: this.issues,
+    return { project: this.project, commands: this.commands, store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, issues: this.issues, workflows: this.workflows,
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
