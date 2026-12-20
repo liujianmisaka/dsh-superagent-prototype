@@ -1,5 +1,7 @@
 /** Project issue management. Editing and commenting never dispatch a request. */
-import { useRef, useState } from 'react'
+import { Badge, Filters, Glyph } from '../../packages/panel-ui/workbench.tsx'
+import type { ApiResponse } from '../app/api.ts'
+import { useEffect, useRef, useState } from 'react'
 import type { Issue, IssueRequest } from '../app/issues.ts'
 import { randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
@@ -9,8 +11,26 @@ import { MarkdownLite } from './widgets.tsx'
 import { GithubMarkdown } from './github-markdown.tsx'
 
 export function IssuesPage({ id, repository }: { id?: string; repository?: string }) {
-  if (!id || repository && id === 'new') return <IssueList repository={repository} />
-  return id === 'new' ? <Editor /> : <Detail id={id} repository={repository} />
+  const { t, navigate } = usePanel()
+  const [full, expand] = useState(false)
+  const creating = id === 'new' && !repository
+  const selected = id !== 'new' ? id : undefined
+  const zh = t('lang') === 'zh'
+  const [generation, bump] = useState(0)
+  const detail = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    detail.current?.closest('.wb-content')?.scrollTo?.(0, 0)
+  }, [id])
+  return <div className="dt-issues" data-detail={!!selected || creating} data-full={!!selected && full}>
+    <IssueList repository={repository} selected={selected} generation={generation} />
+    {(selected || creating) && <div ref={detail} className="dt-section">
+      <div className="wb-bar">
+        <Button onClick={() => navigate({ page: 'issues' }, true)}>← {repository ? 'GitHub Issue' : t('tab.issues')}</Button>
+        {selected && <Button className="dt-expand" aria-pressed={full} onClick={() => expand(!full)}>{full ? zh ? '恢复分栏' : 'Split view' : zh ? '全宽阅读' : 'Full width'}</Button>}
+      </div>
+      {creating ? <Editor key="new" /> : selected && <Detail key={selected} id={selected} repository={repository} changed={() => bump(v => v + 1)} />}
+    </div>}
+  </div>
 }
 
 function Paging({ offset, more, move }: { offset: number; more: boolean; move: (offset: number) => void }) {
@@ -21,28 +41,61 @@ function Paging({ offset, more, move }: { offset: number; more: boolean; move: (
   </div> : null
 }
 
-function IssueList({ repository }: { repository?: string }) {
+const labels = {
+  none: ['未派发', 'Not dispatched'], pending: ['评估中', 'Evaluating'], planning: ['规划中', 'Planning'],
+  approval: ['待审批', 'Approval'], running: ['执行中', 'Running'], queued: ['排队中', 'Queued'],
+  paused: ['已暂停', 'Paused'], completed: ['已完成', 'Completed'], failed: ['失败', 'Failed'],
+  blocked: ['受阻', 'Blocked'], attention: ['待处理', 'Needs input'], cancelled: ['已取消', 'Cancelled'],
+  waiting: ['等待中', 'Waiting'], ended: ['已结束', 'Ended'],
+}
+export function AgentStatus({ agent, zh }: { agent: ApiResponse<'GET issues'>['items'][number]['agent']; zh: boolean }) {
+  if (!agent || !labels[agent]) return <span>—</span>
+  return <Badge tone={agent === 'completed' ? 'success' : ['attention','approval','paused'].includes(agent) ? 'warn'
+    : ['blocked','failed'].includes(agent) ? 'error' : ['running','pending','planning','queued'].includes(agent) ? 'info' : 'muted'}>
+    {labels[agent][zh ? 0 : 1]}</Badge>
+}
+
+function IssueList({ repository, selected, generation }: { repository?: string; selected?: string; generation: number }) {
   const { t, call, navigate } = usePanel()
-  const [state, filter] = useState(''), [q, search] = useState(''), [offset, move] = useState(0)
-  const { data, error } = usePoll(() => call('GET issues', { query: { q, state, offset } }), [q, state, offset])
-  return <section className="dt-section">
-    <div className="dt-filters">
-      {(['all', 'open', 'closed'] as const).map(key => <Button key={key} variant={(state || 'all') === key ? 'outline' : 'ghost'}
-        onClick={() => { filter(key === 'all' ? '' : key); move(0) }}>{t(`issues.${key}`)}</Button>)}
-      <Input type="search" value={q} placeholder={t('issues.search')} aria-label={t('issues.search')} onChange={event => { search(event.target.value); move(0) }} />
-      {repository ? <a target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
-        <Button variant="primary" onClick={() => navigate({ page: 'issues', id: 'new' })}>{t('issues.create')}</Button>}
-    </div>
-    {error && <p className="dt-error">{error.message}</p>}
-    {repository && <p className="dt-hint">{t('lang') === 'zh' ? '按编号搜索可直接读取 GitHub Issue。选择 Issue 可预览和审批工作流。编辑与评论请前往 GitHub。' :
-      'Search by number to open a GitHub issue. Select it to preview and approve workflows. Edit or comment on GitHub.'}</p>}
-    {data?.items.map(issue => <div className="dt-row" key={issue.id}>
-      <div className="dt-row-main">
-        <div><Button onClick={() => navigate({ page: 'issues', id: String(issue.id) })}>#{issue.id} {issue.title}</Button></div>
-        <span className="dt-hint">{new Date(issue.updated).toLocaleString()}</span>
+  const zh = t('lang') === 'zh'
+  const [state, filter] = useState('all'), [q, search] = useState(''), [offset, move] = useState(0)
+  const [query, commit] = useState('')
+  useEffect(() => {
+    if (q.trim() === query) return
+    const timer = setTimeout(() => { commit(q.trim()); move(0) }, 250)
+    return () => clearTimeout(timer)
+  }, [q, query])
+  const { data, error } = usePoll(() => call('GET issues', { query: { q: query, state: state === 'all' ? '' : state, offset } }),
+    [query, state, offset, generation])
+  return <section className="dt-section dt-issue-list">
+    <div className="wb-bar">
+      <Filters label={zh ? 'Issue 状态' : 'Issue state'} value={state} change={v => { filter(v); move(0) }}
+        options={(['all', 'open', 'closed'] as const).map(id => ({ id, label: t(`issues.${id}`) }))} />
+      <div className="wb-tools">
+        <Input type="search" value={q} placeholder={t('issues.search')} aria-label={t('issues.search')} onChange={event => search(event.target.value)} />
+        {repository ? <a className="wb-primary" target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
+          <Button variant="primary" onClick={() => navigate({ page: 'issues', id: 'new' })} aria-label={t('issues.create')}>+ {t('issues.create')}</Button>}
       </div>
-      <span className="dt-hint">{t(`issues.${issue.state}`)}</span>
-    </div>)}
+    </div>
+    {error && <p role="alert" className="dt-error">{error.message}</p>}
+    <div className="dt-issue-grid">
+      <div className="dt-issue-line dt-issue-legend"><span>{repository ?? (zh ? '议题' : 'Issue')}</span>
+        <span>{zh ? 'Agent 状态' : 'Agent status'}</span><span>{zh ? '更新于' : 'Updated'}</span></div>
+      {data?.items.map(issue => <button className="dt-issue-line" key={issue.id} type="button"
+        aria-current={selected === String(issue.id) ? 'true' : undefined}
+        onClick={() => navigate({ page: 'issues', id: String(issue.id) }, !!selected)}>
+        <span className="dt-issue-name">
+          <span data-state={issue.state} aria-label={t(`issues.${issue.state}`)} title={t(`issues.${issue.state}`)} role="img">
+            <Glyph name={issue.state === 'open' ? 'issues' : 'closed'} />
+          </span>
+          <span className="dt-hint">#{issue.id}</span>
+          <span className="wb-truncate" title={issue.title}>{issue.title}</span>
+        </span>
+        <AgentStatus agent={issue.agent} zh={zh} />
+        <time title={new Date(issue.updated).toLocaleString()} dateTime={issue.updated}>{new Date(issue.updated).toLocaleDateString(zh ? 'zh-CN' : 'en-US',
+          { month: 'short', day: 'numeric' })}</time>
+      </button>)}
+    </div>
     {!error && !data?.items.length && <p className="dt-hint">{t(data ? 'issues.empty' : 'loading')}</p>}
     <Paging offset={offset} more={!!data?.more} move={move} />
   </section>
@@ -90,11 +143,10 @@ function Diff({ id, ticket, head }: { id: string; ticket: string; head: string }
 }
 
 function GithubDescription({ issue, repository }: { issue: Issue; repository: string }) {
-  const { t, navigate } = usePanel()
+  const { t } = usePanel()
   const url = 'https://github.com/' + repository + '/issues/' + issue.id
   return <article className="dt-gh-issue">
     <div className="dt-filters">
-      <Button onClick={() => navigate({ page: 'issues' }, true)}>← GitHub Issue</Button>
       <a target="_blank" rel="noopener noreferrer" href={url}>{repository} ↗</a>
     </div>
     <h2>{issue.title} <span>#{issue.id}</span></h2>
@@ -112,26 +164,26 @@ function GithubDescription({ issue, repository }: { issue: Issue; repository: st
   </article>
 }
 
-function Detail({ id, repository }: { id: string; repository?: string }) {
+function Detail({ id, repository, changed }: { changed(): void; id: string; repository?: string }) {
   const { t, call, navigate } = usePanel()
   const [editing, edit] = useState(false), [offset, move] = useState(0)
   const { data, error, reload } = usePoll(() => call('GET issues/:id', { id, query: { offset } }), [id, offset], 3000)
   const change = useMutation(id)
   const { run, busy } = useAction(async (action: IssueRequest['action']) => {
     await change(action)
+    changed()
     if (action.kind === 'comment' || action.kind === 'send') move(0)
     await reload()
   })
   if (!data) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
   const { issue, tickets, messages } = data
   const { state, revision } = issue
-  if (editing) return <Editor issue={issue} done={() => { edit(false); void reload() }} />
+  if (editing) return <Editor issue={issue} done={() => { edit(false); changed(); void reload() }} />
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
     <section className="dt-section">
       {repository ? <GithubDescription issue={issue} repository={repository} /> : <>
         <div className="dt-filters">
-          <Button onClick={() => navigate({ page: 'issues' }, true)}>← {t('tab.issues')}</Button>
           <span className="dt-hint">{t(`issues.${state}`)}</span>
           <Button disabled={busy} onClick={() => edit(true)}>{t('issues.edit')}</Button>
           <Button disabled={busy} variant="outline" onClick={() => run({ kind: state === 'open' ? 'close' : 'reopen', revision })}>
@@ -145,7 +197,7 @@ function Detail({ id, repository }: { id: string; repository?: string }) {
         <span className="dt-hint">{data.pending && t('issues.pending')} {t('issues.keep')}</span>
       </div>}
     </section>
-    <DispatchPanel key={id} issue={issue} dispatch={data.dispatch} local={!repository} busy={busy} send={run} refresh={reload} />
+    <DispatchPanel key={id} issue={issue} dispatch={data.dispatch} local={!repository} busy={busy} send={run} refresh={() => { changed(); return reload() }} />
     {tickets.map(ticket => <section key={ticket.id} className="dt-section">
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>

@@ -210,6 +210,7 @@ export class Runtime extends Service implements SourceHost {
         scope.effect(() => () => { skillManager = undefined })
         if (!path) return
         scope.effect(() => scope.skillManager.registerWorkspace({
+          workflowReferences: () => this.workflows?.library.references() ?? [],
           lockedSkills: id => {
             const ticket = ticketOfSession(id)
             return !this.closing() && ticket ? store.get(KV.workflows.binding(ticket))?.locked : undefined

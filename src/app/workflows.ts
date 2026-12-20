@@ -129,6 +129,22 @@ export class Workflows {
       ON CONFLICT(id) DO UPDATE SET active=excluded.active,value=excluded.value`)
       .run(run.id, run.issue.id, run.request, Number(active(run)), JSON.stringify(run))
   }
+  /** Summary only. Keep prompts, file data and stage outputs out of polling responses. */
+  recent(onlyActive: boolean, offset: number) {
+    const rows = this.store.db.prepare(`SELECT id, issue, value ->> '$.issue.title' AS title,
+      value ->> '$.template.name' AS name, value ->> '$.state' AS state, value ->> '$.updated' AS updated,
+      value ->> '$.paused' AS paused, json_array_length(value,'$.nodes') AS total,
+      (SELECT count(*) FROM json_each(workflow_run.value, '$.nodes') n WHERE n.value ->> '$.state' = 'done') AS done,
+      EXISTS (SELECT 1 FROM json_each(workflow_run.value, '$.nodes') n WHERE n.value ->> '$.state' = 'blocked') AS blocked
+      FROM workflow_run WHERE active >= ? ORDER BY rowid DESC LIMIT 11 OFFSET ?`).all(Number(onlyActive), offset)
+    const items = rows.slice(0, 10).map(row => ({
+      id: String(row.id), issue: Number(row.issue), title: String(row.title), name: String(row.name), updated: String(row.updated),
+      state: row.paused && !['cancelled','completed'].includes(String(row.state)) ? 'paused' as const
+        : row.blocked && row.state === 'running' ? 'blocked' as const : row.state as Run['state'],
+      total: Number(row.total), done: Number(row.done),
+    }))
+    return { items, more: rows.length > 10 }
+  }
   view(issue: number, selected?: string) {
     this.issues.issue(issue)
     const history = this.store.db.prepare('SELECT id FROM workflow_run WHERE issue=? ORDER BY rowid DESC').all(issue).map(row => String(row.id))

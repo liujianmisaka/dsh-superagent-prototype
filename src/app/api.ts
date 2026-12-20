@@ -31,6 +31,7 @@ export interface Api {
   'PUT projects/source': { body: { github: GithubTarget | null }; response: { restartRequired: boolean } }
   'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget }; response: { id: string } }
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
+  'GET workflow-runs': { query: { active: 'yes' | 'all'; offset: number }; response: ReturnType<Workflows['recent']> }
   'GET workflows': { response: ReturnType<TemplateLibrary['view']> }
   'POST workflows': { body: LibraryRequest; response: Awaited<ReturnType<TemplateLibrary['process']>> }
   'GET issues/:id/workflow': { query: { run?: string }; response: ReturnType<Workflows['view']> }

@@ -102,6 +102,7 @@ export interface PanelServer {
   searching?: (query: string) => Promise<void>
   projects?: StateView['projects']
   workflow?: ApiResponse<'GET issues/:id/workflow'>
+  issueList?: ApiResponse<'GET issues'>
   issue?: ApiResponse<'GET issues/:id'>
   setup: SetupView
   health: Record<string, Health>
@@ -297,11 +298,12 @@ const ticketOf = (id: string) =>
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
+  'GET workflow-runs': { query: ['active', 'offset'], answer: () => ({ items: [], more: false }) },
   'GET workflows': { answer: () => ({ generation: '0.0.-1', templates: [], resources: [], connected: false, skills: [], collections: [] }) },
   'POST workflows': { body: true, answer: () => ({ generation: '0.0.-1', resources: [], plans: [], warnings: [], simulations: [] }) },
   'GET issues/:id/workflow': { query: ['run'], answer: () => server.workflow ?? refuse(404, 'Workflow not found') },
   'POST issues/:id/workflow': { body: true, answer: () => ({ ok: true }) },
-  'GET issues': { query: ['q', 'state', 'offset'], answer: () => ({ items: [], more: false }) },
+  'GET issues': { query: ['q', 'state', 'offset'], answer: () => server.issueList ?? ({ items: [], more: false }) },
   'GET issues/:id/diff/:ticket/:head': { answer: () => ({ text: '', truncated: false }) },
   'GET issues/:id': { query: ['offset'], answer: () => server.issue ?? refuse(404, 'Issue not found') },
   'POST issues': { body: true, answer: ({ body: { action } }) => {

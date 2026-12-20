@@ -6,6 +6,7 @@ import { usePoll, type SettingsView, type SourceView, type StateView } from './a
 import { DisclosureRow, Icon, InfoTip, Input, Pill } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
 import { usePanel, usePanelData } from './provider.tsx'
+import { RecentRuns } from './recent-runs.tsx'
 import { TicketLine } from './rows.tsx'
 import { ConfigHistory, Field, Fields, ModelField, numberOf, useBlockDraft, useSettings } from './settings-kit.tsx'
 import { localized } from './text.ts'
@@ -25,6 +26,7 @@ export function ExecutionStatus({ filter: current, state, reload }: {
     : { tone: 'ongoing', label: t('executorRunning') }
   const action = paused ? 'resumeProcessing' : 'pauseProcessing'
   return <>
+    {state.setup.local && <RecentRuns />}
     <StatusHead hint={t('executionStatusIntro')} settings="execution" />
     <div className="dt-row-meta dt-status-line">
       <span className="dt-status-text" data-state={status.tone}>{status.label}</span>

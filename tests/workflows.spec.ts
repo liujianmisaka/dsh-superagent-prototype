@@ -51,12 +51,16 @@ it('serializes competing dispatch modes and preserves comments and request retri
   const send = (requestId: string, text = '') => host.api('POST', 'issues/1', { requestId, action: { kind: 'send', text, revision: 1 } })
   const request = { ...start(), instruction: 'only test' }
   await change(request)
+  expect((await host.api('GET', 'issues')).body.items).toMatchObject([{ agent: 'approval' }])
+  expect((await host.api('GET', 'workflow-runs?active=yes')).body.items).toMatchObject([{ issue: 1, state: 'approval' }])
   expect((await post({ ...request, instruction: 'different' })).status).toBe(409)
   expect((await send('conflict')).status).toBe(409)
   expect((await host.api('POST', 'issues/1', { requestId: 'comment', action: { kind: 'comment', text: 'local note' } })).status).toBe(200)
   expect(host.runtime.issues!.issue(1).body).toBe('Add two files')
   expect(host.runtime.issues!.detail(1).dispatch).toBe('workflow')
   await control('cancel')
+  expect((await host.api('GET', 'workflow-runs?active=yes')).body.items).toEqual([])
+  expect((await host.api('GET', 'issues')).body.items).toMatchObject([{ agent: 'cancelled' }])
   const attempts = await Promise.all([send('a'), send('b')])
   expect(attempts.map(r => r.status).sort()).toEqual([200, 409])
   const key = attempts[0]!.status === 200 ? 'a' : 'b'
@@ -448,6 +452,8 @@ steps:
   - {type: module, id: independent, uses: design, dependsOn: [group]}`
     const library = host.runtime.workflows!.library
     const { generation } = await library.process({ kind: 'publish', scope: 'project', generation: library.generation(), source })
+    const refs = manager.panelView().references!
+    expect(refs.find(r => r.template === 'project:grouped@1')?.collections.sort()).toEqual(['project:coding', 'project:common'])
     const launch = { kind: 'launch', reference: 'project:grouped@1', generation, requestId: randomUUID(), issueRevision: 1 }
     await save('common', [{ id: base!.id }])
     expect((await post(launch)).status).toBe(409)

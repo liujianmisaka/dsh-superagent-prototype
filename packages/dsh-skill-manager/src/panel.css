@@ -1,15 +1,12 @@
-.sm-root { height:100%; overflow:auto; padding:30px clamp(16px,4vw,52px); color:var(--dsw-alias-label-primary); font-size:14px; line-height:1.6; }
-.sm-root, .sm-root * { box-sizing:border-box; }
-.sm-page { max-width:1100px; margin:auto; padding-bottom:40px; }
+.sm-root { height:100%; }
+.sm-page { max-width:1440px; margin:auto; display:flex; flex-direction:column; gap:14px; }
 .sm-root :is(h1,h2,h3,p) { margin:0; }
 .sm-root h1 { font-size:24px; font-weight:650; }
 .sm-root h2 { font-size:16px; font-weight:600; }
-.sm-root :is(button,input,select) { font:inherit; color:inherit; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l3,#8885); border-radius:9px; padding:6px 12px; max-width:100%; min-width:0; }
+.sm-root :where(button,input:not([type=checkbox]),select) { font:inherit; color:inherit; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l3,#8885); border-radius:9px; padding:5px 10px; font-size:13px; min-height:32px; max-width:100%; min-width:0; }
 .sm-root :is(button,select,summary) { cursor:pointer; }
-.sm-root button:hover { background:#80808020; }
+.sm-root button:hover { background:var(--wb-hover); }
 .sm-root button:disabled { opacity:.5; cursor:default; }
-.sm-root button.sm-primary { background:#3068cd; border-color:transparent; color:white; }
-.sm-root button.sm-primary:hover { background:#255cbf; }
 .sm-root select { max-width:min(100%,320px); }
 .sm-root :is(code,pre,section,small,p) { overflow-wrap:anywhere; }
 .sm-root :is(pre,code) { font-size:13px; white-space:pre-wrap; }
@@ -17,11 +14,7 @@
 .sm-root small { color:var(--dsw-alias-label-secondary); font-size:13px; display:block; }
 .sm-row,.sm-actions { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; }
 .sm-row { justify-content:space-between; }
-.sm-top { margin:22px 0 16px; padding-bottom:14px; border-bottom:1px solid var(--dsw-alias-border-l3,#8885); }
-.sm-nav { display:flex; gap:4px; padding:4px; background:#8881; border-radius:12px; flex-wrap:wrap; }
-.sm-nav button { border:0; background:none; }
-.sm-nav [aria-pressed=true] { background:var(--dsw-alias-bg-layer-2,#8882); font-weight:600; box-shadow:0 1px 4px #0001; }
-.sm-card { border:1px solid var(--dsw-alias-border-l3,#8885); padding:18px; margin:12px 0; border-radius:14px; }
+.sm-card { border:1px solid var(--dsw-alias-border-l3,#8885); padding:14px; margin:0; border-radius:9px; }
 .sm-card p { margin:8px 0; }
 .sm-root .sm-badge { display:inline-block; background:#8080801c; border-radius:7px; padding:2px 8px; font-size:12px; }
 .sm-root .sm-on { background:#17ac7830; color:var(--dsw-alias-label-primary); }
@@ -30,9 +23,50 @@
 .sm-root summary { font-weight:500; }
 .sm-root .sm-dim { color:var(--dsw-alias-label-secondary); }
 .sm-empty { text-align:center; padding:44px 14px; background:#8881; border-radius:14px; margin-top:14px; }
-.sm-root .sm-bar { position:sticky; top:0; z-index:1; background:var(--dsw-alias-bg-layer-2); box-shadow:0 4px 18px #0001; }
+.sm-root .sm-bar { position:sticky; top:0; z-index:2; background:var(--wb-tint); padding:10px 14px; border:1px solid var(--wb-line); border-radius:8px; max-height:45vh; overflow:auto; }
+.sm-root .sm-bar details { margin-top:5px; }
+.sm-root .sm-bar p { margin-bottom:8px; }
 .sm-root .sm-rev { padding:12px 0; border-top:1px solid var(--dsw-alias-border-l3,#8885); }
 
 .sm-collection { display:grid; gap:12px; min-width:0; margin-inline:0; }
 .sm-collection .sm-rev { padding:8px 0 0; }
 .sm-collection label { overflow-wrap:anywhere; }
+.sm-notice { border-radius:7px; padding:8px 12px; color:var(--wb-good); background:var(--wb-tint); }
+.sm-root input[type=checkbox] { width:16px; height:16px; margin:0; vertical-align:middle; accent-color:var(--wb-accent); }
+.sm-actions > * { min-width:0; max-width:100%; }
+.sm-actions input[type=search] { width:205px; }
+.sm-root .sm-diagnostics { color:var(--dsw-alias-state-warn-primary, var(--wb-text)); margin:0; font-size:13px; }
+.sm-diagnostics details { color:var(--wb-text); padding-left:14px; }
+.sm-results { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
+.sm-list { container:skillList / inline-size; }
+.sm-line { display:grid; grid-template-columns:20px minmax(0,1fr) minmax(110px,21%) 102px 62px; align-items:center; gap:8px; border-bottom:1px solid var(--wb-line); padding:0 10px; min-height:58px; }
+.sm-line:hover { background:var(--wb-tint); }
+.sm-line[data-current=true] { background:var(--wb-active); }
+.sm-line > svg { color:var(--wb-muted); }
+.sm-root .sm-legend { color:var(--wb-muted); background:var(--wb-tint); font-size:12px; border-radius:7px 7px 0 0; min-height:32px; }
+.sm-root button.sm-name,.sm-root button.sm-action { border:none; background:none; padding:6px 0; }
+.sm-root button.sm-name { text-align:left; font-size:14px; }
+.sm-root .sm-label { display:flex; gap:7px; align-items:center; }
+.sm-root .sm-line small { font-size:12px; }
+.sm-root .sm-action { color:var(--wb-accent); text-align:right; }
+.sm-root .sm-legend .sm-action { color:inherit; }
+.sm-root .sm-action:hover { text-decoration:underline; }
+.sm-inspector { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:0 2px; }
+.sm-inspector > button { justify-self:start; }
+.sm-inspector .sm-card { border:0; padding:0; }
+@container workarea (min-width:800px) {
+  .sm-results[data-detail=true] { grid-template-columns:minmax(310px,42%) minmax(0,1fr); }
+  .sm-results[data-detail=true] .sm-list { max-height:72vh; overflow:auto; position:sticky; top:0; border-right:1px solid var(--wb-line); padding-right:10px; }
+}
+@container workarea (max-width:799px) {
+  .sm-results[data-detail=true] .sm-list { display:none; }
+}
+@container skillList (max-width:650px) {
+  .sm-line { grid-template-columns:18px minmax(0,1fr) 98px; padding:0 2px; gap:6px; }
+  .sm-line .sm-action,.sm-line .sm-origin { display:none; }
+  .sm-line .wb-badge { font-size:11px; white-space:normal; padding-inline:5px; }
+}
+@container skillList (max-width:400px) {
+  .sm-line .sm-label { flex-wrap:wrap; gap:2px; }
+  .sm-line .sm-label strong { font-size:13px; }
+}

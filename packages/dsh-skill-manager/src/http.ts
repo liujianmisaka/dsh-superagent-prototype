@@ -36,7 +36,7 @@ export function registerHttp(ctx: Context, library: SkillLibrary) {
         origin !== undefined && origin !== server.protocol + '//' + host) return send(403, { error: 'Same-origin request required' })
       if (req.url !== path) return send(404, { error: 'Unknown route' })
       try {
-        if (req.method === 'GET') return send(200, library.list())
+        if (req.method === 'GET') return send(200, library.panelView())
         if (req.method !== 'POST') return send(405, { error: 'Unsupported operation' })
         const chunks: Buffer[] = []
         let size = 0
@@ -48,7 +48,7 @@ export function registerHttp(ctx: Context, library: SkillLibrary) {
         const data = request.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
         if (data.kind === 'scan') return send(200, await library.discover(data.workspace))
         if (data.kind === 'inspect') return send(200, await library.inspect(data.id, data.revision))
-        send(200, await library.change(data.generation, data.action))
+        send(200, library.panelView(await library.change(data.generation, data.action)))
       } catch (error) { send(error instanceof LibraryConflict ? 409 : 400, { error: message(error).slice(0, 900) }) }
     } })
 }

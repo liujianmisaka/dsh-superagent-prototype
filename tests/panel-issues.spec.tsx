@@ -20,6 +20,7 @@ it('shows pending, success and failure beside the checked GitHub account, includ
     { id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/home/Default', ref: 'HEAD', limit: 3, running: 0, queued: 0, paused: false, configured: true },
   ] }
   await mount()
+  await click('项目与账号')
   await click('GitHub 账号')
   const row = find('Main · @test-agent', 'strong').parentElement!
   const other = find('Backup · @other-agent', 'strong').parentElement!
@@ -49,6 +50,7 @@ it('derives the project name and GitHub repository, clearing the previous result
       { id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/home/Default', ref: 'HEAD', limit: 3, running: 0, queued: 0, paused: false, configured: true },
     ] }
   await mount()
+  await click('项目与账号')
   await click(zh['projects.add'])
   const path = field<HTMLInputElement>(zh['projects.path'])
   const submit = () => find(zh['projects.open']) as HTMLButtonElement
@@ -81,10 +83,12 @@ it('allows manual entry and retry on an older server and confirms project remova
       { id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/home/Default', ref: 'HEAD', limit: 3, running: 0, queued: 0, paused: false, configured: true },
     ] }
   await mount()
+  await click('项目与账号')
   expect(text()).not.toContain('移除项目')
   await click(zh['projects.add'])
   await type(field<HTMLInputElement>(zh['projects.path']), '/repo')
   await click(zh['projects.open'])
+  await click('项目与账号')
   await click('配置来源')
   const missing = () => vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: 'Unknown operation' }, { status: 404 }))
   missing()
@@ -106,7 +110,7 @@ it('allows manual entry and retry on an older server and confirms project remova
   expect(server.requests.some(r => r.path === 'projects/remove')).toBe(false)
   await click('确认移除项目')
   expect(server.requests.find(r => r.path === 'projects/remove')).toMatchObject({ project: 'second', body: { id: 'second' } })
-  expect(text()).toContain('/home/Default')
+  expect(field<HTMLSelectElement>(zh['projects.current']).title).toBe('/home/Default')
   expect(text()).not.toContain('移除项目')
 })
 
@@ -117,6 +121,7 @@ it('configures an existing project from its detected origin without re-entering 
       { id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/repo', ref: 'HEAD', limit: 3, running: 0, queued: 0, paused: false, configured: true },
     ] }
   await mount()
+  await click('项目与账号')
   await click('配置来源')
   await type(field<HTMLSelectElement>('Issue 来源'), 'github')
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
@@ -133,6 +138,7 @@ it('adds a project, scopes panel requests to it and switches back to Default', a
     { id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/home/Default', ref: 'HEAD', limit: 3, running: 0, queued: 0, paused: false, configured: true },
   ] }
   await mount()
+  await click('项目与账号')
   await type(field<HTMLInputElement>(zh['projects.limit']), '2')
   await click(zh.save)
   expect(server.requests.find(r => r.path === 'projects/limit')?.body).toEqual({ limit: 2 })
@@ -140,10 +146,10 @@ it('adds a project, scopes panel requests to it and switches back to Default', a
   await type(field<HTMLInputElement>(zh['projects.name']), 'Server')
   await type(field<HTMLInputElement>(zh['projects.path']), '/repo')
   await click(zh['projects.open'])
-  expect(text()).toContain('/repo')
+  expect(field<HTMLSelectElement>(zh['projects.current']).title).toBe('/repo')
   expect(server.requests.findLast(r => r.path.startsWith('issues?'))?.project).toBe('second')
   await type(field<HTMLSelectElement>(zh['projects.current']), 'default')
-  expect(text()).toContain('/home/Default')
+  expect(field<HTMLSelectElement>(zh['projects.current']).title).toBe('/home/Default')
   expect(server.requests.findLast(r => r.path.startsWith('issues?'))?.project).toBe('default')
 })
 it('edits project workflow templates and requests planning only on explicit action', async () => {
@@ -223,4 +229,38 @@ it('simulates a template from the local workflow library without creating an iss
   expect(server.requests.filter(r => r.body).map(r => r.body)).toMatchObject([
     { kind: 'simulate', scope: 'project', generation: '0.0.-1', source: expect.stringContaining('standard-feature') },
   ])
+})
+it('preserves the active issue filter while navigating between split, expanded and list views', async () => {
+  server.setup.local = true
+  const issue = { id: 18, title: 'Check binding', state: 'open' as const, revision: 1, updated: '2026-06-01' }
+  server.issueList = { items: [{ ...issue, agent: 'approval' }], more: false }
+  server.issue = { issue: { ...issue, body: 'Inspect this' }, thread: 'local', pending: false, dispatch: 'idle', messages: [], tickets: [], more: false }
+  at({ page: 'issues' })
+  await mount()
+  await click(zh['issues.open'])
+  expect(text()).toContain('待审批')
+  await click(document.querySelector<HTMLElement>('button.dt-issue-line')!)
+  expect(text()).toContain('Inspect this')
+  await click('全宽阅读')
+  expect(document.querySelector('.dt-issues')?.getAttribute('data-full')).toBe('true')
+  await click('恢复分栏')
+  await click('← ' + zh['tab.issues'])
+  expect(find(zh['issues.open']).getAttribute('aria-pressed')).toBe('true')
+  expect(server.requests.some(r => r.body)).toBe(false)
+})
+
+it('edits a single workflow resource without dropping the JSON format or dependency contracts', async () => {
+  server.setup.local = true
+  at({ page: 'workflows' })
+  await mount()
+  const editor = field<HTMLTextAreaElement>('YAML / JSON')
+  const plan = { kind: 'Workflow', roles: { owner: 'project:dev', qa: 'project:reviewer' }, steps: [
+    { id: 'code', type: 'agent', role: 'owner', output: 'code.v1' },
+    { id: 'verify', type: 'agent', role: 'owner', dependsOn: ['code'] },
+  ] }
+  await type(editor, JSON.stringify(plan))
+  await type(field<HTMLSelectElement>('verify 角色'), 'qa')
+  await click('verify 上移')
+  expect(JSON.parse(editor.value)).toEqual({ ...plan, steps: [{ ...plan.steps[1], role: 'qa' }, plan.steps[0]] })
+  expect(server.requests.some(r => r.body)).toBe(false)
 })

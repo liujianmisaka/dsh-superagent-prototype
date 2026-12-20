@@ -186,6 +186,7 @@ function routes(runtime: HttpHost): Routes {
     'PUT projects/source': async ({ body }) => projects().bind(runtime.project!.id, await body()),
     'POST projects': async ({ body }) => projects().add(await body()),
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
+    'GET workflow-runs': ({ query }) => workflows().recent(query.active === 'yes', offset.parse(query.offset)),
     'GET workflows': () => workflows().library.view(),
     'POST workflows': async ({ body }) => workflows().library.process(await body(1024 * 1024)),
     'GET issues/:id/workflow': ({ params, query }) => workflows().view(issueId.parse(params.id), query.run),

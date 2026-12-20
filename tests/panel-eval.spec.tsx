@@ -32,6 +32,7 @@ it('keeps a Policy draft across remounts, and merges another save into it sender
       'ou_newperson'); await type(row.querySelector<HTMLInputElement>('input[aria-label="名字"]')!, '新人')
   }
   await mount()
+  await click('运行记录')
   await click(zh['tab.eval'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   expect(all('.dt-subtab').map(tab => tab.textContent)).toEqual(['飞书', 'GitHub'])
@@ -74,6 +75,7 @@ it('keeps the Policy to its rules and each Source\'s part, in that Source\'s own
 
 it('opens the rule list for an invalid field inside it only', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.eval'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   const openRows = () => all('.dt-disclosure[data-open]').length
@@ -86,6 +88,7 @@ it('opens the rule list for an invalid field inside it only', async () => {
 
 it('syncs a Source\'s list from where the Source keeps it, but not while a Policy draft is unsaved', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.eval'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   expect([...all('.dt-part select')[0]!.querySelectorAll('option')].map(option => option.textContent)).toEqual(['不同步', '另一个群', '团队群'])
@@ -100,6 +103,7 @@ it('syncs a Source\'s list from where the Source keeps it, but not while a Polic
 
 it('adds, copies, renames, disables and deletes rules in Policy without touching Eval', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.eval'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   await click(zh.addRule)
@@ -117,12 +121,14 @@ it('adds, copies, renames, disables and deletes rules in Policy without touching
 
 it('shows the current Policy version once, explains what makes it up, and opens a Mandate\'s version in the Policy history', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.eval'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   await settle()
   expect(all('.dt-lv')[0]!.textContent).toBe('策略版本 abcdef12')
   expect(all('.dt-info').map(tip => tip.getAttribute('aria-label')).join('\n')).toContain('策略版本由接单规则、各来源上的策略和评估的接单模式决定')
   expect(all('.dt-tag').filter(tag => tag.textContent === '计入策略版本')).toHaveLength(0)
+  await click('运行记录')
   await click(tab(zh['tab.execution']))
   await click('修复回归')
   await click('abcdef12')

@@ -114,6 +114,19 @@ export class TemplateLibrary {
     const rows = this.rows()
     return includeHistory ? rows : latest(rows)
   }
+  /** Resolve published templates without invoking the skill service or loading skill contents. */
+  references() {
+    const rows = this.rows()
+    return latest(rows).filter(v => v.resource.kind === 'Workflow').map(v => {
+      const template = referenceOf(v)
+      try {
+        const plan = compile(rows, template)
+        const skills = plan.roles.flatMap(role => role.managed.map(b => b.skill))
+        const collections = [...plan.roles.flatMap(role => role.collections), ...plan.nodes.flatMap(node => node.moduleCollections ?? [])]
+        return { template, skills: [...new Set(skills)], collections: [...new Set(collections)] }
+      } catch { return { template, skills: [], collections: [], unresolved: true } }
+    })
+  }
   options() {
     return { generation: this.generation(), templates: this.resources().flatMap(v => v.resource.kind === 'Workflow'
       ? [{ reference: referenceOf(v), name: v.resource.name ?? v.resource.id, scope: v.scope }] : []) }

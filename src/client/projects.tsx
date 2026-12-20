@@ -222,6 +222,8 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
   const [adding, toggle] = useState(false), [submitting, saving] = useState(false)
   const [confirm, ask] = useState(false), [problem, report] = useState('')
   const [limit, edit] = useState<string>()
+  const [query, search] = useState('')
+  const { notify } = usePanel()
   const current = projects.items.find(item => item.id === projects.current)!
   const remove = useAction(async () => {
     report('')
@@ -235,16 +237,25 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
     await call('PUT projects/limit', { body: { limit: Number(limit) } })
     await reload()
     edit(undefined)
+    notify(t('saved'))
   })
   return <section className="dt-section">
     <div className="dt-filters">
-      <select className="dt-select dt-project-select" aria-label={t('projects.current')} value={projects.current} disabled={busy}
-        onChange={event => select(event.target.value)}>
-        {projects.items.map(item => <option key={item.id} value={item.id}>
-          {item.name} · {item.github ? 'GitHub' : t('tab.issues')} · {t('projects.load', { running: item.running, limit: item.limit, queued: item.queued })}
-          {!item.configured ? ' · ' + t('healthCode.setupPending') : item.paused ? ' · ' + t('projects.paused') : ''}
-        </option>)}
-      </select>
+      <Input type="search" aria-label={zh ? '搜索项目' : 'Search projects'} placeholder={zh ? '搜索项目或仓库' : 'Project or repository'}
+        value={query} onChange={e => search(e.target.value)} />
+    </div>
+    <div className="dt-project-catalog">
+      {projects.items.filter(item => [item.name, item.path, item.github?.repository].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+        .map(item => <button key={item.id} type="button" disabled={busy} aria-current={current.id === item.id ? 'true' : undefined}
+          onClick={() => select(item.id)}>
+          <strong>{item.name} · {item.github ? 'GitHub' : t('tab.issues')}</strong>
+          <span>{t('projects.load', { running: item.running, limit: item.limit, queued: item.queued })}
+            {!item.configured ? ' · ' + t('healthCode.setupPending') : item.paused ? ' · ' + t('projects.paused') : ''}</span>
+          <small>{item.path} · {item.ref}{item.github && ' · ' + item.github.repository + ' · @' + item.github.login}</small>
+        </button>)}
+    </div>
+    <strong>{current.name}</strong>
+    <div className="dt-filters">
       <Button variant="outline" disabled={busy} aria-expanded={adding} onClick={() => { ask(false); bind(false); toggle(!adding) }}>
         {t(adding ? 'cancel' : 'projects.add')}
       </Button>
@@ -262,8 +273,7 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
         {limit !== undefined && <Button variant="primary" type="submit" disabled={save.busy}>{t('save')}</Button>}
       </form>
     </div>
-    {!adding && <p className="dt-hint dt-project-path">{current.path} · {current.ref}
-      {current.github && ' · ' + current.github.repository + ' · @' + current.github.login}</p>}
+
     {current.restartRequired && <p role="status" className="dt-hint">{zh ? '来源变更已保存，当前项目已暂停派发。请重启 SuperAgent 使变更生效。' : 'Project dispatch suspended. Restart SuperAgent to apply the source change.'}</p>}
     {confirm && <div className="dt-card">
       <strong>{zh ? '从列表移除「' + current.name + '」？' : 'Remove ' + current.name + ' from this list?'}</strong>
@@ -277,7 +287,7 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
       </div>
     </div>}
     {managing && <Accounts projects={projects} />}
-    {binding && <div hidden={confirm}><ProjectForm saving={saving} key="bind" projects={projects} existing={current} done={() => { bind(false); void reload() }} /></div>}
+    {binding && <div hidden={confirm}><ProjectForm saving={saving} key="bind" projects={projects} existing={current} done={() => { bind(false); notify(t('saved')); void reload() }} /></div>}
     {adding && <div hidden={confirm}><ProjectForm saving={saving} key="add" projects={projects} done={id => { if (id) select(id) }} /></div>}
   </section>
 }

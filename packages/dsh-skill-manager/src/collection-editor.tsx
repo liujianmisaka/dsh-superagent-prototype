@@ -14,6 +14,7 @@ export function Collections({ db, scope, busy, mutate, t }: Props) {
   const byId = new Map(entries.map(e => [e.id, e]))
   const label = (id: string) => db.entries.find(e => e.id === id)?.name ?? id
   const prefix = scope ? 'project:' : 'global:'
+  const references = (name: string) => db.references?.filter(ref => (!scope || ref.workspace === scope) && ref.collections.includes(prefix + name)) ?? []
   if (!draft) return <>
     <div className="sm-row"><p>{t('集合引用标准技能。删除集合不会删除技能。', 'Collections reference skills. Removing a collection keeps the skills.')}</p>
       <button className="sm-primary" disabled={busy} onClick={() => {
@@ -27,6 +28,9 @@ export function Collections({ db, scope, busy, mutate, t }: Props) {
           <button disabled={busy} onClick={() => ask(c.name)}>{t('删除', 'Delete')}</button>
         </div></div>
       <code>{prefix + c.name}</code>
+      {references(c.name).map(ref => <small key={ref.workspace + ':' + ref.template}>
+        {db.workspaces.find(w => w.id === ref.workspace)?.title} · {ref.template}
+      </small>)}
       <p>{c.members.map(m => label(m.id) + (m.revision ? '@' + m.revision : '')).join(' · ')}</p>
       {c.members.some(m => {
         const entry = byId.get(m.id)

@@ -23,6 +23,8 @@ const action = z.discriminatedUnion('kind', [
 ])
 const request = z.object({ requestId: z.string().min(1).max(100), action })
 export type IssueRequest = z.infer<typeof request>
+type AgentState = 'none' | 'pending' | 'planning' | 'approval' | 'running' | 'queued' | 'paused' | 'completed'
+  | 'failed' | 'blocked' | 'attention' | 'cancelled' | 'waiting' | 'ended'
 export interface Issue { id: number; title: string; body: string; state: 'open' | 'closed'; revision: number; updated: string }
 interface Message { id: string; author: string; text: string; at: string; kind: string; triggerId: string | null }
 /** The client must refresh its issue or choose a different operation. */
@@ -63,7 +65,7 @@ export class LocalIssues {
 
   async browse(query: string, state: string, offset: number) {
     if (!this.remote) return this.list(query, state, offset)
-    const more = await this.remote.browse(query, () => this.list(query, state, offset).more)
+    const more = await this.remote.browse(query, () => this.rows(query, state, offset).length > 50)
     const page = this.list(query, state, offset)
     return { ...page, more: page.more || more }
   }
@@ -72,11 +74,50 @@ export class LocalIssues {
     return this.detail(id, offset)
   }
 
-  list(query: string, state: string, offset: number) {
-    const rows = this.store.db.prepare(`SELECT id,title,state,revision,updated FROM local_issue
+  private rows(query: string, state: string, offset: number) {
+    return this.store.db.prepare(`SELECT id,title,state,revision,updated FROM local_issue
       WHERE (?='' OR state=?) AND (instr(lower(title),lower(?)) OR CAST(id AS TEXT)=?) ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
       .all(state, state, query, query.replace(/^#/, ''), offset)
-    return { items: rows.slice(0, 50) as unknown as Omit<Issue, 'body'>[], more: rows.length > 50 }
+  }
+
+  list(query: string, state: string, offset: number) {
+    const rows = this.rows(query, state, offset) as unknown as Omit<Issue, 'body'>[]
+    // Only project the newest run's status. Never hydrate whole workflow snapshots or refresh each remote issue.
+    const latest = this.store.db.prepare(`SELECT active, value ->> '$.state' AS state, value ->> '$.updated' AS updated,
+      value ->> '$.paused' AS paused, EXISTS (SELECT 1 FROM json_each(workflow_run.value, '$.nodes') n
+        WHERE n.value ->> '$.state' = 'blocked') AS blocked
+      FROM workflow_run WHERE issue=? ORDER BY rowid DESC LIMIT 1`)
+    const items = rows.slice(0, 50).map(row => {
+      const run = latest.get(row.id)
+      const agent = this.agentStatus(row.id, run)
+      return { ...row, agent }
+    })
+    return { items, more: rows.length > 50 }
+  }
+
+  private agentStatus(id: number, run?: Record<string, unknown>): AgentState {
+    if (run?.active) {
+      if (run.paused) return 'paused'
+      if (run.state === 'approval') return 'approval'
+      if (run.blocked) return 'blocked'
+      return run.state === 'planning' ? 'planning' : 'running'
+    }
+    const threads = [this.store.threads.get('local:' + id), this.remote && this.store.threads.get('github:' + id)]
+    if (threads.some(thread => thread?.evaluating || thread?.pending.length)) return 'pending'
+    let last: Ticket | undefined
+    for (const thread of threads) for (const key of thread?.subscriptions ?? []) {
+      if (thread?.context?.includes(key)) continue
+      const ticket = this.store.tickets.get(key)
+      if (!ticket) continue
+      const stage = ticketStage(ticket)
+      if (stage.stage === 'working') return stage.action ?? 'running'
+      if (stage.stage === 'person') return stage.action === 'failed' ? 'failed' : stage.action === 'blocked' ? 'blocked' : 'attention'
+      if (stage.stage === 'idle') return 'waiting'
+      if (!last || last.updatedAt < ticket.updatedAt) last = ticket
+    }
+    if (run && (!last || last.updatedAt <= String(run.updated))) return run.state === 'completed' ? 'completed' : 'cancelled'
+    if (!last) return 'none'
+    return last.ended?.outcome === 'completed' || last.ended?.outcome === 'merged' ? 'completed' : 'ended'
   }
   enabled(): boolean { return this.host.enabled() && !!allowedSender(this.store.settings(), actor) }
   issue(id: number): Issue {

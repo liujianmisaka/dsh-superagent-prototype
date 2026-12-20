@@ -393,6 +393,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
 | `src/client/stages.tsx` | Project stage overrides, history and role/module binding editor |
+| `packages/panel-ui/workbench.tsx`, `workbench.css` | Shared responsive navigation, filters, badges and Harness theme tokens compiled into each plugin |
+| `packages/dsh-skill-manager/src/diagnostics.tsx` | Grouped skill import diagnostics |
+| `src/client/recent-runs.tsx` | Active workflows and recent execution snapshots with ticket links |
+| `src/client/resource-editor.tsx` | Single-document editing of resource identity, roles, managed skills and steps |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
 | `src/client/workflows.tsx` | Shared task dispatch, workflow editor, plan approval, node progress and history |
 | `src/client/github-markdown.tsx` | GitHub issue Markdown, sanitized links, tables and task lists |
@@ -457,6 +461,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/panel-issues.spec.tsx` | Local issue panel navigation and separate dispatch actions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |
+| `tests/panel-skills.spec.tsx` | Standalone skill panel, filters, import selection, risk confirmations and scope changes |
 | `tests/skill-manager.spec.ts` | Independent skill discovery, package copies, revision policies and Harness provider integration |
 | `tests/workflow-template.spec.ts` | Template composition, publication, simulation and managed skill snapshots |
 | `tests/workflows.spec.ts` | Real Git workflow integration, approvals, recovery and isolation |

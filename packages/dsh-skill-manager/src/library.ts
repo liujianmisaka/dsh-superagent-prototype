@@ -101,6 +101,15 @@ export class SkillLibrary implements SkillManagerService {
     const collections = this.collections().filter(c => !c.workspace || workspaces.some(w => w.id === c.workspace))
     return { generation, workspaces, collections, entries: entries.filter(e => !e.workspace || workspaces.some(w => w.id === e.workspace)) }
   }
+  /** Optional host metadata is for operator views only. Avoid service.list() recursion during workflow resolution. */
+  panelView(db: Library = this.list()): Library {
+    const references = [...this.projects].flatMap(project => {
+      const workspace = workspaceId(project.path)
+      try { return (project.workflowReferences?.() ?? []).map(ref => ({ ...ref, workspace })) }
+      catch { return [{ template: project.title, workspace, unresolved: true, skills: [], collections: [] }] }
+    })
+    return { ...db, references }
+  }
   private collections(): Collection[] {
     return this.db.prepare('SELECT * FROM skill_collection ORDER BY workspace,name').all().map(row => ({
       name: String(row.name), title: String(row.title), workspace: String(row.workspace),

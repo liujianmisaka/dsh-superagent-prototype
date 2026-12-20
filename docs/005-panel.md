@@ -12,16 +12,22 @@ Opening the panel answers three questions, in this order:
 
 ## Tabs
 
-The tabs follow the workflow: **Overview**, **Source**, **Trigger**, **Eval**, **Execution**, and **Settings**. Until repository and account setup succeeds, Overview shows what is missing and links to the relevant setting.
+The navigation groups **Overview**, **Issues** (when available), **Workflows**, **Run history** and **Settings**. Run history opens Execution and also includes Source, Trigger and Eval. In multi-project mode the selector switches projects. **Projects & accounts** searches registered checkouts and manages sources, GitHub accounts and the shared concurrency limit. Until repository and account setup succeeds, Overview shows what is missing and links to the relevant setting.
 
 | Tab | Shows |
 | --- | --- |
 | Overview | Tickets needing action, system problems, activity counts for the last 24 hours, and Executor load. Each block links to its detailed page |
+| Issues | Local or GitHub issues with separate issue and Agent states. Select a row to inspect, expand or dispatch work |
+| Workflows | Stage defaults and, in Issue-enabled projects, a revision browser, guided resource controls, source editor and simulator |
 | Source | Source state, setup problems and non-zero counts. Filtered Triggers and dropped messages cover the same 24-hour window as Overview |
 | Trigger | Threads filtered by Subscribed, Evaluating, New Triggers in 24 h, or All Threads. Each Thread shows its Triggers newest first, Decisions and Subscriptions |
 | Eval | Decisions with their reason and matched rules |
 | Execution | Executor state, Pause processing, and Tickets filtered by Open, Pending, Working, Waiting for a Trigger or Ended. Ticket details show actions, authorization, waiting Inputs, Subscriptions and Assignments |
 | Settings | Sources, Eval, Execution, Prompts and Deployment. Each group includes its save history |
+
+### Skill Manager
+
+Open Skill Manager independently from the Harness sidebar. Choose a scope before scanning. Filter by provider, status or text. The selection checkbox covers matching new skills only. Review the destination scopes and executable count before importing. New copies start disabled. The library inspector shows overrides, revision comparisons, collections and references supplied by connected projects for their latest published templates. A project can override enablement and version independently. Changing the selection does not change running workflow snapshots.
 
 ### Reading individual records
 

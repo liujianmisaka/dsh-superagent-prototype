@@ -1,6 +1,8 @@
 /** Public v1 contracts. Paths are supplied by the host, never by browser mutation requests. */
 export interface Workspace { id: string; title: string; path: string }
+export interface WorkflowReference { template: string; skills: string[]; collections: string[]; unresolved?: boolean }
 export interface Registration {
+  workflowReferences?(): WorkflowReference[]
   title: string; path: string; stateDir?: string
   ownsSession?(id: string): boolean
   lockedSkills?(id: string): LockedSkill[] | undefined
@@ -27,7 +29,7 @@ export interface Collection {
 export interface CollectionSummary {
   reference: string; title: string; revision: number; members: SkillRef[]
 }
-export interface Library { collections: Collection[]; generation: number; workspaces: Workspace[]; entries: Entry[] }
+export interface Library { references?: (WorkflowReference & { workspace: string })[]; collections: Collection[]; generation: number; workspaces: Workspace[]; entries: Entry[] }
 export type CollectionChange =
   | ({ kind: 'save-collection' } & Omit<Collection, 'revision'>)
   | { kind: 'delete-collection'; workspace: string; name: string }

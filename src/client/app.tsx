@@ -1,5 +1,6 @@
 /** Root panel shell: header with global search and glossary, top-level navigation tabs, and active route view. */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Glyph, Navigation, Workbench } from '../../packages/panel-ui/workbench.tsx'
 import type { SearchView } from './api.ts'
 import { Button, Dot, Icon, Input, Modal, SegmentedTabs } from './controls.tsx'
 import type { DeploymentForm } from './deployment.tsx'
@@ -13,7 +14,7 @@ import { IssuesPage } from './issues.tsx'
 import { ProjectBar } from './projects.tsx'
 import { OverviewPage } from './overview.tsx'
 import { PanelProvider, usePanel, usePanelData } from './provider.tsx'
-import { HOME, TABS, initialLocation, lastSettingsGroup, remember, routeLabel, settingsRoute, type Location, type Route,
+import { HOME, initialLocation, lastSettingsGroup, remember, routeLabel, settingsRoute, type Location, type Route,
   type Tab } from './route.ts'
 import { SettingsPage } from './settings.tsx'
 import { SourceStatus } from './source.tsx'
@@ -102,7 +103,7 @@ function SearchResults({ result, query, onClose }: { result: SearchView; query: 
   </div>
 }
 
-function Header({ masterId }: { masterId: string | undefined }) {
+function Header({ masterId, title, manage }: { masterId?: string; title: string; manage?: ReactNode }) {
   const { t, call, openSession, notify } = usePanel()
   const [glossary, setGlossary] = useState(false)
   const [query, setQuery] = useState('')
@@ -126,7 +127,7 @@ function Header({ masterId }: { masterId: string | undefined }) {
       failure => { if (request === latest.current) notify(errorText(failure)) })
   }
   return <header className="dt-head">
-    <div className="dt-head-title"><h1 className="dt-title">{t('title')}</h1></div>
+    <div className="dt-head-title"><h1 className="wb-heading">{title}</h1>{manage}</div>
     <div className="dt-toolbar">
       <form ref={search} className="dt-search" role="search" onSubmit={submit} onKeyDown={event => { if (event.key === 'Escape') show() }}>
         <Input type="search" icon={<Icon name="search" />} value={query} placeholder={t('searchPlaceholder')} aria-label={t('searchLabel')}
@@ -135,8 +136,8 @@ function Header({ masterId }: { masterId: string | undefined }) {
       </form>
       <Button variant="ghost" size="sm" icon={<Icon name="question" />} aria-label={t('glossary')} title={t('glossary')} aria-haspopup="dialog"
         onClick={() => setGlossary(true)} />
-      <Button variant="outline" size="sm" icon={<Icon name="session" size={14} />} disabled={!masterId}
-        onClick={() => { if (masterId) openSession(masterId).catch(failure => notify(errorText(failure))) }}>{t('openMaster')}</Button>
+      <Button variant="outline" size="sm" icon={<Icon name="session" size={14} />} className="dt-session" title={t('openMaster')} aria-label={t('openMaster')} disabled={!masterId}
+        onClick={() => { if (masterId) openSession(masterId).catch(failure => notify(errorText(failure))) }}><span>{t('openMaster')}</span></Button>
     </div>
     <Glossary open={glossary} onClose={() => setGlossary(false)} />
   </header>
@@ -145,14 +146,29 @@ function Header({ masterId }: { masterId: string | undefined }) {
 function Pages({ route, openTab, deploymentForm, select }: { select: (id: string) => void; route: Route; openTab: (tab: Tab) => void; deploymentForm: DeploymentForm }) {
   const { t } = usePanel()
   const { state, error, reload } = usePanelData()
-  // Keep the active tab scrolled into view on narrow screens when routes change via links.
-  useEffect(() => { document.getElementById(`dt-tab-${route.page}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [route.page])
-  const github = state?.projects?.items.find(p => p.id === state.projects?.current)?.github
+  const [managing, manage] = useState(false)
+  const catalog = state?.projects
+  const current = catalog?.items.find(p => p.id === catalog.current)
+  const zh = t('lang') === 'zh'
+  const records = ['source', 'trigger', 'eval', 'execution'] as const
+  const record = records.find(x => x === route.page)
+  const primary = ['overview', 'issues', 'workflows', 'records', 'settings'] as const
+  const selected = primary.find(x => x === route.page) ?? 'records'
+  const label = (id: typeof primary[number]) => id === 'records' ? zh ? '运行记录' : 'Run history'
+    : id === 'issues' && current?.github ? 'GitHub Issue' : t(`tab.${id}`)
+  const manageLabel = zh ? '项目与账号' : 'Projects & accounts'
+  const pageRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    pageRef.current?.parentElement?.scrollTo?.(0, 0)
+    const tab = pageRef.current?.closest('.wb')?.querySelector(record ? '#dt-tab-' + record : '#dt-page-' + route.page)
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [record, route.page])
+  const github = current?.github
   const waiting = error ? <p className="dt-error" role="alert">{error.message}</p> : <p className="dt-hint">{t('loading')}</p>
   const page = (() => {
     switch (route.page) {
       case 'workflows': return state?.setup.local ? <TemplatePage /> : state ? <StageEditor /> : waiting
-      case 'issues': return state?.setup.local ? <IssuesPage key={route.id ?? 'list'} id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
+      case 'issues': return state?.setup.local ? <IssuesPage id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
       case 'overview': return <OverviewPage />
       case 'source': return <SourceStatus />
       case 'trigger': return route.id !== undefined ? <ThreadPage key={route.id} id={route.id} target={route.query?.trigger} />
@@ -165,16 +181,32 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
         deploymentForm={deploymentForm} /> : waiting
     }
   })()
-  return <div className="dt-page">
-    <div className="dt-column">
-      <Header masterId={state?.masterId} />
-      {state?.projects && <ProjectBar projects={state.projects} select={select} />}
+  const scope = catalog && <select aria-label={t('projects.current')} className="dt-select" value={catalog.current}
+    title={current?.path} onChange={event => select(event.target.value)}>
+    {catalog.items.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+  </select>
+  const navigation = <Navigation label={t('pagesLabel')} panel="dt-page" active={selected} name={label}
+    select={tab => openTab(tab === 'records' ? 'execution' : tab)}
+    tabs={primary.filter(id => id !== 'issues' || state?.setup.local)} />
+  return <Workbench name="SuperAgent" label={zh ? '折叠或展开导航' : 'Toggle navigation'} scope={scope}
+    navigation={navigation} footer={catalog && <Button className="dt-load-link" onClick={() => manage(true)}>
+      {zh ? '全局' : 'Global'} {catalog.running}/{catalog.limit} · {zh ? '排队' : 'Queued'} {catalog.queued}
+    </Button>}>
+    <div ref={pageRef} className="dt-page">
+      <Header masterId={state?.masterId} title={label(selected)} manage={catalog &&
+        <Button variant="outline" onClick={() => manage(true)} icon={<Glyph name="folder" />}>{manageLabel}</Button>} />
+      {catalog && <Modal className="dt-project-dialog" open={managing} title={manageLabel} closeLabel={t('close')} onClose={() => manage(false)}>
+        <ProjectBar projects={catalog} select={id => { manage(false); if (id !== catalog.current) select(id) }} />
+      </Modal>}
+      {current?.restartRequired && <p className="dt-banner" role="status">{zh ? '当前项目已暂停派发。请重启 SuperAgent 使来源变更生效。' : 'Dispatch suspended. Restart SuperAgent to apply the source change.'}</p>}
       {error && state && <p className="dt-error" role="status">{error.message}</p>}
-      <SegmentedTabs className="dt-tabs" label={t('pagesLabel')} value={route.page} onChange={openTab}
-        items={TABS.filter(tab => tab !== 'issues' || state?.setup.local).map(value => ({ value, label: value === 'issues' && github ? 'GitHub Issue' : t(`tab.${value}`), id: `dt-tab-${value}`, panelId: 'dt-page' }))} />
-      <main id="dt-page" role="tabpanel" aria-labelledby={`dt-tab-${route.page}`} className="dt-main">{page}</main>
+      <main id="dt-page" role="tabpanel" aria-labelledby={'dt-page-' + selected} className="dt-main">
+        {record && <SegmentedTabs value={record} label={label('records')} onChange={openTab}
+          items={records.map(value => ({ value, label: t(`tab.${value}`), id: 'dt-tab-' + value, panelId: 'dt-record' }))} />}
+        {record ? <div role="tabpanel" id="dt-record" aria-labelledby={'dt-tab-' + record}>{page}</div> : page}
+      </main>
     </div>
-  </div>
+  </Workbench>
 }
 
 /** Root panel component managing route history and shared panel state. */

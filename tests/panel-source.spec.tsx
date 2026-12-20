@@ -9,6 +9,7 @@ import { server, problemOf, droppedReply } from './fixtures/panel-server.ts'
 usePanel()
 it('shows each Source\'s state on the Source status and opens its settings from a setup problem', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   expect(document.querySelector('.dt-status-title')?.textContent).toBe(zh.statusTitle)
   expect(all('.dt-form > .dt-list > .dt-row .dt-row-name').map(title => title.textContent)).toEqual(['飞书', 'GitHub'])
@@ -18,6 +19,7 @@ it('shows each Source\'s state on the Source status and opens its settings from 
   expect(all('.dt-card')).toHaveLength(0)
   server.setup = { ...server.setup, problem: problemOf('agentCliUnset') }
   await remount()
+  await click('运行记录')
   await click(zh['tab.source'])
   await click(zh.sourceOpenSettings)
   expect(tab(zh['tab.settings']).getAttribute('aria-selected')).toBe('true')
@@ -29,6 +31,7 @@ it('folds more than six chats into a line of their names', async () => {
   const chats = Array.from({ length: 7 }, (_, n) => ({ chatId: n ? `oc_c${n}` : 'oc_team', listen: 'all' as const }))
   server.settings.sources.feishu = { ...server.settings.sources.feishu!, config: { ...server.settings.sources.feishu!.config, chats } }
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   const summary = all('.dt-card')[0]!.querySelector('.dt-rows-summary')!
@@ -37,6 +40,7 @@ it('folds more than six chats into a line of their names', async () => {
 
 it('rereads the chats the bot has joined on request and says which are new, keeping unsaved edits', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   const feishu = () => all('.dt-card')[0]!
@@ -61,6 +65,7 @@ it('rereads the chats the bot has joined on request and says which are new, keep
 
 it('renders each Source\'s settings from its kind\'s fields and saves one Source against its own revision', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   const cards = all('.dt-card')
@@ -167,6 +172,7 @@ it('shows a failed Feishu bot check as a problem of the Feishu Source only, with
   expect(server.requests.some(request => request.path === 'setup/check')).toBe(false)
   await click(zh.confirm)
   expect(server.requests.some(request => request.path === 'setup/check')).toBe(true)
+  await click('运行记录')
   await click(tab(zh['tab.source']))
   // The Source's state carries the problem once, not again as its health.
   expect(all('.dt-form > .dt-list > .dt-row')[0]!.textContent?.match(/cli_bot 的机器人身份状态是 missing/g)).toHaveLength(1)
@@ -185,6 +191,7 @@ it('leaves Feishu out of a GitHub-only deployment', async () => {
 it('shows the Sources waiting for the deployment check, and the problem on the Source that fixes it, with its link', async () => {
   server.setup = { ...server.setup, problem: problemOf('repositoryUnset'), accounts: null }
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   const rows = all('.dt-form > .dt-list > .dt-row')
   // The GitHub Source is where the problem is fixed, so it shows the error; Feishu waits.
@@ -199,6 +206,7 @@ it('shows a Source\'s health in the interface language, and a diagnostic as repo
   server.health = { github: { state: 'error', detail: '3 consecutive failed polls; last: EOF', code: 'pollFailures', values: { count: '3',
     error: 'EOF' } } }
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   const github = all('.dt-form > .dt-list > .dt-row').find(row => row.querySelector('.dt-row-name')?.textContent === 'GitHub')!
   expect(github.textContent).toContain('GitHub 来源：连续 3 次轮询失败，最近一次：EOF')
@@ -209,6 +217,7 @@ it('shows a Source\'s health in the interface language, and a diagnostic as repo
 
 it('shows a refused Source save with the output of the tool that failed on its own line', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   const feishu = all('.dt-card')[0]!
@@ -238,6 +247,7 @@ it('lists the messages a Source did not send in the last day under it, newest fi
     droppedReply('m2', 3, 'feishu', 'channelIgnored'), droppedReply('m1', 4, 'feishu', 'channelGone', { thread: false }),
     droppedReply('m0', 30, 'feishu', 'channelGone'), droppedReply('g0', 2, 'github', 'channelGone')]
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   const [feishu, github] = all('.dt-form > .dt-list > .dt-row')
   const disclosure = (scope: Element) =>
@@ -251,6 +261,7 @@ it('lists the messages a Source did not send in the last day under it, newest fi
   await click(find('修复回归', '.dt-disclosure-body button'))
   expect(tab(zh['tab.execution']).getAttribute('aria-selected')).toBe('true')
   await remount()
+  await click('运行记录')
   await click(zh['tab.source'])
   await click(disclosure(document.body))
   // A Feishu Channel names its chat; the link opens the Thread of the message it answers, which the host found.
@@ -261,6 +272,7 @@ it('lists the messages a Source did not send in the last day under it, newest fi
 
 it('takes no space for messages that were all sent', async () => {
   await mount()
+  await click('运行记录')
   await click(zh['tab.source'])
   expect(text()).not.toContain(zh.sourceDroppedTitle)
 })
