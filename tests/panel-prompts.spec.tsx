@@ -8,6 +8,35 @@ import { usePanel, mount, settle, all, tab, click, type, text, field, at } from 
 import { server, promptVersion } from './fixtures/panel-server.ts'
 
 usePanel()
+
+it('previews stage overrides and imports disabled plugins without modifying existing team prompts', async () => {
+  at({ page: 'settings', query: { group: 'extensions' } })
+  await mount()
+  expect(text()).toContain('dsh-superagent-stage-review')
+  await click(tab(zh['ext.extend']))
+  await type(field<HTMLTextAreaElement>(zh['ext.text']), 'Check Windows.')
+  expect(text()).toContain('Review the actual diff')
+  expect(text()).toContain('Check Windows.')
+  await click(tab(zh['ext.replace']))
+  expect(text()).not.toContain('Review the actual diff')
+  await click(tab(zh['ext.inherit']))
+  await click(tab(zh['ext.plugins']))
+  await click(zh['ext.sample'])
+  await click(zh['ext.read'])
+  expect(server.extensions.revision).toBe(0)
+  const enabled = all('input[type="checkbox"]')[0] as HTMLInputElement
+  expect(enabled.checked).toBe(false)
+  await click(enabled)
+  await click(tab(zh['ext.stages']))
+  expect(text()).toContain('Check data migrations')
+  await click(zh.save)
+  expect(server.extensions.config.plugins[0]?.enabled).toBe(true)
+  expect(server.prompts.revision).toBe(0)
+  await click(tab(zh['ext.history']))
+  await click(zh['ext.reset'])
+  await click(zh.save)
+  expect(server.extensions.config.plugins).toEqual([])
+})
 it('lists the team sections, then the built-in parts, edits and saves them separately from settings, and resets one section', async () => {
   at({ page: 'settings', query: { group: 'prompts' } })
   await mount()

@@ -4,6 +4,9 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isLanAddress } from '../lan.ts'
 import type { ProjectContext } from './projects.ts'
+import { STAGES } from '../extensions.ts'
+import { ExtensionConflict, ExtensionError, parsePlugin, discoverPlugins } from './extensions.ts'
+import type { Commands } from '../infra/commands.ts'
 import { IssueConflict, type LocalIssues } from './issues.ts'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
@@ -40,7 +43,8 @@ export interface HttpHost {
   /** Feishu message links resolved since startup, used by search to match AppLink URLs. */
   readonly sourceLinks: Pick<TextCache, 'entries'>
   readonly sources: SourceRegistry
-  readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
+  readonly commands: Commands
+  readonly prompts: Pick<Prompts, 'extensions' | 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery'>
   readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
   readonly engine: EngineForPeople
@@ -93,10 +97,10 @@ function failure(error: unknown): [number, Record<string, unknown>] {
     return [400, { error: `Invalid settings: ${issues.map(issue => issue.path).join(', ')}`, issues }]
   }
   if (error instanceof SetupError) return [400, { error: error.message, setup: error.problem }]
-  if (error instanceof ProjectError) return [400, { error: error.message }]
+  if (error instanceof ProjectError || error instanceof ExtensionError) return [400, { error: error.message }]
   if (error instanceof RouteError) return [error.status, { error: error.message }]
   if (error instanceof UserError) return [error.missing ? 404 : 400, { error: error.message, code: error.code, values: error.values }]
-  if (error instanceof IssueConflict || error instanceof SettingsConflict || error instanceof PromptConflict) return [409, { error: error.message }]
+  if (error instanceof ExtensionConflict || error instanceof IssueConflict || error instanceof SettingsConflict || error instanceof PromptConflict) return [409, { error: error.message }]
   return [500, { error: error instanceof Error ? error.message : String(error) }]
 }
 
@@ -230,6 +234,17 @@ function routes(runtime: HttpHost): Routes {
     'POST policy-sync/:id': async ({ params }) => ({ policy: await runtime.settings.sync(params.id) }),
     'POST setup/check': () => { runtime.checkSetup(); return { restarting: true } },
     'GET models': () => runtime.models(),
+    'GET extensions': ({ query }) => runtime.prompts.extensions.view(Object.keys(runtime.prompts.current().config.skills),
+      !!runtime.machine.localRepository, count.optional().parse(query.revision)),
+    'PUT extensions': async input => runtime.prompts.extensions.save(await promptBody(input)),
+    'POST extensions/import': async ({ body }) => {
+      const input = z.strictObject({ text: z.string().max(100000), stage: z.enum(STAGES) }).parse(await body(404096))
+      return parsePlugin(input.text, input.stage)
+    },
+    'GET extensions/discover': () => {
+      if (!runtime.machine.localRepository || !runtime.configured()) throw new RouteError(400, 'Configure a local repository before scanning')
+      return discoverPlugins(runtime.commands)
+    },
     'GET prompts': ({ query }) => { const { revision, offset } = PromptsQuery.parse(query); return promptsView(runtime, revision, offset) },
     'PUT prompts': async input => {
       const request = z.object({ config: z.unknown(), baseRevision: z.number().int().nonnegative() }).parse(await promptBody(input))

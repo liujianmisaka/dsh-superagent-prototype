@@ -1,5 +1,7 @@
 /** Type-only management API contract between the web panel and host routes, imported by the panel without bundling host code. */
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { Extensions, ExtensionVersion, discoverPlugins } from './extensions.ts'
+import type { Plugin, Stage, ExtensionConfig } from '../extensions.ts'
 import type { PromptConfig, Prompts } from './prompts.ts'
 import type { PromptsView, StateView, TicketPageView } from './http.ts'
 import type { IssueRequest, LocalIssues } from './issues.ts'
@@ -48,6 +50,10 @@ export interface Api {
   'POST policy-sync/:id': { response: { policy: unknown } }
   'POST setup/check': { response: { restarting: true } }
   'GET models': { response: ModelCatalog }
+  'GET extensions': { query?: { revision?: number }; response: ReturnType<Extensions['view']> }
+  'PUT extensions': { body: { config: ExtensionConfig; baseRevision: number }; response: ExtensionVersion }
+  'POST extensions/import': { body: { text: string; stage: Stage }; response: Plugin }
+  'GET extensions/discover': { response: Awaited<ReturnType<typeof discoverPlugins>> }
   'GET prompts': { query?: { revision?: number; offset?: number }; response: PromptsView }
   'PUT prompts': { body: { config: PromptConfig; baseRevision: number }; response: { revision: number; context_delivery: Delivery } }
   'POST prompts/preview': { body: PromptConfig; response: ReturnType<Prompts['preview']> }

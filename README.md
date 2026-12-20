@@ -16,6 +16,10 @@ To run without GitHub, use a dedicated DSH profile. Set `localRepository` for a 
 
 See [Windows and local issue setup](docs/local-issues.md) for the PowerShell launcher, Linux configuration and verification steps. For optional [trusted LAN access](docs/local-issues.md#trusted-lan-access), add `-Lan` on Windows or `--lan` on Linux.
 
+## Project skills and declarative plugins
+
+Open **SuperAgent → Settings → Skills & plugins** to configure the nine built-in stage skills, import trusted declarative plugins and preview project overrides. See the [project skills guide](docs/project-skills.md) for the v1 format and examples.
+
 ## GitHub setup
 
 Setup has many steps, so an agent does it with you. Ask your coding agent:

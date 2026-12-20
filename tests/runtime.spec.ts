@@ -45,6 +45,7 @@ type RegisteredTool = { name: string; output: { render: (args: unknown, result: 
 let tools: Map<string, Map<string, RegisteredTool>>
 type Section = { name: string; text: (context: { signal?: AbortSignal }) => string; interpolate?: boolean }
 let sections: Map<string, Section>
+let registeredSkills: Map<string, Map<string, string>>
 type Guard = (execution?: { name: string; arguments: unknown }) => string | undefined
 let guards: Map<string, Guard>
 let restricts: Map<string, unknown[]>
@@ -160,6 +161,7 @@ beforeEach(async () => {
   agents = new Map()
   tools = new Map()
   sections = new Map()
+  registeredSkills = new Map()
   guards = new Map()
   restricts = new Map()
   deliveries = vi.fn()
@@ -184,7 +186,13 @@ beforeEach(async () => {
           restricts.set(sessionId, [...restricts.get(sessionId) ?? [], rule]); return () => {}
         }),
         guard: vi.fn((check: Guard) => { guards.set(sessionId, check); return () => {} }) })
-      agentCtx.reflect.provide('skills', { register: () => () => {} })
+      const skills = new Map<string, string>()
+      registeredSkills.set(sessionId, skills)
+      agentCtx.reflect.provide('skills', { register: ({ name, content }: { name: string; content: string }) => {
+        if (skills.has(name)) throw new Error('Duplicate skill ' + name)
+        skills.set(name, content)
+        return () => skills.delete(name)
+      } })
       agentCtx.reflect.provide('systemPrompt', { section: (spec: Section) => { sections.set(sessionId, spec); return () => {} } })
       const inbox = { nextTurn: [] as UserMessage[], nextStep: [] as UserMessage[],
         // A pending message taken out, as DSH's inbox does by its id.
@@ -218,6 +226,24 @@ beforeEach(async () => {
   deliveries.mockClear()
 })
 afterEach(async () => { expect(controller.prompt).not.toHaveBeenCalled(); await runtime?.stop(); vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }) })
+
+it('refreshes project skills on main and worker model requests independently of legacy prompt revisions', async () => {
+  const { sessionId } = await acceptedTicket()
+  const name = 'dsh-superagent-stage-review'
+  const registry = runtime.prompts.extensions
+  const original = registeredSkills.get(runtime.masterId)!.get(name)
+  expect(original).toContain('Review the actual diff')
+  registry.save({ baseRevision: 0, config: { plugins: [], overrides: { review: { mode: 'replace', content: 'Local review' } } } })
+  for (const id of [runtime.masterId, sessionId]) {
+    expect(registeredSkills.get(id)!.get(name)).toBe(original)
+    sections.get(id)!.text({ signal: new AbortController().signal })
+    expect(registeredSkills.get(id)!.get(name)).toBe('Local review')
+    expect(registeredSkills.get(id)!.has('dsh-superagent-github')).toBe(true)
+  }
+  registry.save({ baseRevision: 1, config: { plugins: [], overrides: {} } })
+  sections.get(sessionId)!.text({ signal: new AbortController().signal })
+  expect(registeredSkills.get(sessionId)!.get(name)).toBe(original)
+})
 
 it('relays an explicit member mention as a candidate and creates the ticket, acknowledgement, subscription and worker on accept', async () => {
   const { trigger, ticket, sessionId } = await acceptedTicket()
