@@ -1,23 +1,13 @@
-/** Project-scoped, data-only extension registry. No module loading, shell hooks or filesystem paths from HTTP. */
-import { readFileSync } from 'node:fs'
+/** Data-only plugin manifests. The host supplies a reader restricted to tracked Git blobs. */
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
-import { STAGES, emptyExtensions, resolveSkills, type ExtensionConfig, type Plugin, type Stage } from '../extensions.ts'
-import { KV } from '../kv.ts'
-import { packagePath } from '../infra/paths.ts'
-import { localBase } from '../infra/local-git.ts'
-import type { Commands } from '../infra/commands.ts'
-import type { Store } from './store.ts'
-import { Versions } from './versions.ts'
+import { STAGES, type Plugin, type Stage } from './stages.ts'
 
 /** Refused manifest or configuration. */
 export class ExtensionError extends Error {}
-/** Concurrent project edit detected before commit. */
-export class ExtensionConflict extends Error {}
-
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).refine(value => value !== 'project' && value !== 'constructor')
-const content = z.string().trim().min(1).max(32000).refine(text => !text.includes('\0'))
-const mode = z.enum(['extend', 'replace'])
+export const content = z.string().trim().min(1).max(32000).refine(text => !text.includes('\0'))
+export const mode = z.enum(['extend', 'replace'])
 const skill = z.strictObject({ stage: z.enum(STAGES), content, mode: mode.optional() })
 const metadata = {
   apiVersion: z.literal(1), id, name: z.string().trim().min(1).max(100),
@@ -28,10 +18,9 @@ const manifest = z.strictObject({
 }).refine(plugin => new Set(plugin.contributes.skills.map(item => item.stage)).size === plugin.contributes.skills.length,
   'One contribution per stage per plugin')
 const external = manifest.refine(plugin => !plugin.id.startsWith('builtin-'), 'Reserved plugin ID')
-const settings = z.strictObject({
-  plugins: z.array(z.strictObject({ enabled: z.boolean(), plugin: external })).max(32),
-  overrides: z.partialRecord(z.enum(STAGES), z.strictObject({ mode, content }))
-}).refine(config => new Set(config.plugins.map(entry => entry.plugin.id)).size === config.plugins.length, 'Duplicate plugin ID')
+
+export const pluginList = z.array(z.strictObject({ enabled: z.boolean(), plugin: external })).max(32)
+  .refine(rows => new Set(rows.map(entry => entry.plugin.id)).size === rows.length, 'Duplicate plugin ID')
 
 function yaml(text: string): unknown {
   if (text.length > 100000) throw new ExtensionError('Manifest exceeds 100000 characters')
@@ -42,8 +31,7 @@ function yaml(text: string): unknown {
   } catch { throw new ExtensionError('Invalid YAML. Use a single document without aliases, duplicate keys or custom tags.') }
 }
 
-export const defaults: Plugin = manifest.parse(yaml(readFileSync(packagePath('skills', 'defaults.yaml'), 'utf8')))
-if (defaults.contributes.skills.length !== STAGES.length) throw new Error('Incomplete default skill set')
+export const readDefaults = (text: string) => manifest.parse(yaml(text))
 
 /** Import a standalone SKILL.md or an inline YAML/JSON plugin. */
 export function parsePlugin(text: string, stage?: Stage): Plugin {
@@ -55,38 +43,8 @@ export function parsePlugin(text: string, stage?: Stage): Plugin {
     contributes: { skills: [{ stage: header.stage ?? stage, content: md[2], mode: header.mode }] } })
 }
 
-export interface ExtensionVersion { revision: number; savedAt: string; config: ExtensionConfig }
-
-/** Stores validated snapshots independently of legacy team prompts. */
-export class Extensions {
-  private readonly versions: Versions<ExtensionVersion>
-  constructor(store: Store, private readonly limit: () => number) {
-    this.versions = new Versions(store, KV.extensions.revision, KV.extensions.version)
-  }
-  current(): ExtensionVersion {
-    return this.versions.current() ?? { revision: 0, savedAt: '', config: emptyExtensions() }
-  }
-  view(teamNames: string[], local: boolean, revision?: number) {
-    const current = this.current()
-    const shown = revision === undefined ? current : revision === 0 ? { revision, savedAt: '', config: emptyExtensions() } : this.versions.get(revision)
-    if (!shown) throw new ExtensionError('Unknown extension version')
-    return { current, shown, defaults, teamNames, local, limit: this.limit() }
-  }
-  resolve(config: ExtensionConfig, teamNames: string[]) { return resolveSkills(defaults, config, teamNames) }
-  save(body: unknown): ExtensionVersion {
-    const { baseRevision, config } = z.strictObject({ baseRevision: z.number().int().nonnegative(), config: settings }).parse(body)
-    if (JSON.stringify(config).length > this.limit()) throw new ExtensionError('Extension configuration exceeds the project character limit')
-    return this.versions.save(revision => {
-      if (revision !== baseRevision + 1) throw new ExtensionConflict('Extension version changed. Reload before saving.')
-      return { revision, savedAt: new Date().toISOString(), config }
-    })
-  }
-}
-
 /** Inspect only tracked regular blobs in the configured revision. Scanning never changes the active registry. */
-export async function discoverPlugins(commands: Commands) {
-  const base = await localBase(commands)
-  const git = (...args: string[]) => commands.git(args, commands.deployment.repository)
+export async function scanManifests(base: string, git: (...args: string[]) => Promise<string>) {
   const listing = await git('ls-tree', '-rlz', base, '--', '.superagent/plugins', '.superagent/skills')
   const files = new Map<string, { oid: string; size: number }>()
   const resources = new Map<string, { oid: string; size: number }>()

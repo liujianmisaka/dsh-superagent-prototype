@@ -89,6 +89,10 @@ Paste this optional JSON into **Simulation fixtures**. Expanded IDs use `--` as 
 }
 ```
 
+## Stage skills
+
+Open **Workflows → Stage skills** to edit project guidance and inspect the effective text. Select a single Role or Module in YAML or JSON to edit its `skills` list with checkboxes. Module skills apply to nested steps and dynamic children in addition to role skills. Each stage is registered once per worker. Bindings publish with the resource. Project guidance has its own history, and declarative plugins have a separate history in Skill Manager. See [stage composition](project-skills.md).
+
 ## Inheritance and references
 
 Paste this JSON after publishing the example to the project. It inserts an approval after review.

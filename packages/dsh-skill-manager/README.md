@@ -21,7 +21,7 @@ pnpm exec dsh plugin --profile my-web add "link:$PWD/packages/dsh-skill-manager"
 pnpm exec dsh plugin --profile my-web remove dsh-skill-manager
 ```
 
-Restart Harness after changing packages. Removing this plugin leaves its data on disk. The native filesystem providers can then expose source skills again. Existing SuperAgent team skills, stage extensions and workflow v1 bindings keep their original configuration.
+Restart Harness after changing packages. Removing this plugin leaves its data on disk. The native filesystem providers can then expose source skills again. Without the plugin, SuperAgent can use built-in stage skills and project guidance. Declarative contributions require the plugin to be loaded.
 
 ## Use
 
@@ -48,3 +48,9 @@ The library is stored under `$DSH_HOME/skill-manager/` (the Windows launcher def
 Inject the optional Cordis service `skillManager`. Its public TypeScript contract is exported from the package. `registerWorkspace` returns a disposer. Use `list()` for workspace IDs and skill IDs. The empty workspace ID denotes global scope, and `discover('*')` scans all scopes. `resolve(workspace, bindings)` checks effective enablement and optional revision pins. `snapshot` returns stable IDs, revision numbers and hashes. `loadSnapshot` reopens a previously locked package in the same workspace, including after deletion. Retain only snapshots from trusted execution records. The workflow v1 template grammar is unchanged. In v2 the workspace registration can supply `lockedSkills(sessionId)` for a workflow worker. A list restricts this provider to those snapshots, an empty list masks all managed skills, and an undefined result keeps ordinary live selection.
 
 The authenticated Web endpoint is `/skill-manager/api`. It requires a same-origin request and the header `x-skill-manager: 1`. GET lists metadata. POST accepts scan, inspect and revision-checked change requests. No endpoint executes scripts or overwrites the external source.
+
+## Declarative plugins
+
+Select **Declarative plugins** and a registered SuperAgent project. Import a YAML or JSON manifest or a standalone SKILL.md into the draft. For local projects you can also scan tracked manifests at the configured Git revision. Check the instructions, enable the plugin, and save. Loading an older plugin list changes the draft until saved.
+
+The plugin owns validation, discovery, and the append-only `plugin_version` table in its registry. Each project has an independent revision counter keyed by its canonical state directory. A host registers the project with `registerPluginProject` and reads enabled instructions with `activePlugins`. Project guidance, ordinary skill packages, and workflow templates are versioned separately.

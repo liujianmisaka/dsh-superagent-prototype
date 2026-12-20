@@ -39,6 +39,7 @@ import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { Passes } from './passes.ts'
+import { discoverPlugins } from './stages.ts'
 import { TemplateLibrary } from './template-library.ts'
 import { Workflows } from './workflows.ts'
 import { LocalIssues, bindLocalStore } from './issues.ts'
@@ -110,7 +111,9 @@ export class Runtime extends Service implements SourceHost {
       const deployed = () => setup.configured()
         ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
       const feishu = () => setup.configured() && !!setup.deployment.feishu
-      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository)
+      let skillManager: Context['skillManager'] | undefined
+      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository,
+        () => skillManager?.activePlugins(machine.stateDir))
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
@@ -128,7 +131,6 @@ export class Runtime extends Service implements SourceHost {
       const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, context: ctx,
         promptVersion: id => this.sessions.promptVersion(id), mayRead: (id, revision) => this.sessions.mayRead(id, revision),
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
-      let skillManager: Context['skillManager'] | undefined
       const sessions = this.sessions = new Sessions({ context: ctx, manager: () => skillManager, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
         closing: () => this.closing(), environment,
@@ -184,29 +186,40 @@ export class Runtime extends Service implements SourceHost {
           scope: project ? masterId : undefined, engine, enabled: () => setup.configured() && !this.closing() && !!sources.instance('local')?.enabled,
           requestPass: () => passes.request(),
         })
-        const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager)
+        const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager, () => {
+          const { revision, pluginRevision } = prompts.stages.current()
+          return revision + '.' + (pluginRevision ?? -1)
+        })
         this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request(), library)
         this.disposers.push(sources.register(this.issues.kind()))
-        // The peer plugin is optional and may be enabled after this project has started.
-        const path = machine.localRepository
-        const registration = ctx.inject(['skillManager'], scope => {
-          skillManager = scope.skillManager
-          scope.effect(() => () => { skillManager = undefined })
-          scope.effect(() => scope.skillManager.registerWorkspace({
-            lockedSkills: id => {
-              const ticket = ticketOfSession(id)
-              return !this.closing() && ticket ? store.get(KV.workflows.binding(ticket))?.locked : undefined
-            },
-            title: project?.name ?? path, path, stateDir: machine.stateDir,
-            ownsSession: id => {
-              if (this.closing()) return false
-              const ticket = ticketOfSession(id)
-              return id === masterId || !!(ticket && store.tickets.get(ticket))
-            },
-          }))
-        })
-        this.disposers.push(() => { void registration.dispose() })
       }
+      // Expose only this project's plugin stream. GitHub profiles do not support local Git scans.
+      const path = machine.localRepository
+      const registration = ctx.inject(['skillManager'], scope => {
+        skillManager = scope.skillManager
+        scope.effect(() => () => { skillManager = undefined })
+        scope.effect(() => scope.skillManager.registerPluginProject({
+          title: project?.name ?? path ?? 'SuperAgent', stateDir: machine.stateDir, workspacePath: path,
+          scan: path ? async () => {
+            if (!setup.configured()) throw new Error('Configure a local project before scanning')
+            return discoverPlugins(commands)
+          } : undefined,
+        }))
+        if (!path) return
+        scope.effect(() => scope.skillManager.registerWorkspace({
+          lockedSkills: id => {
+            const ticket = ticketOfSession(id)
+            return !this.closing() && ticket ? store.get(KV.workflows.binding(ticket))?.locked : undefined
+          },
+          title: project?.name ?? path, path, stateDir: machine.stateDir,
+          ownsSession: id => {
+            if (this.closing()) return false
+            const ticket = ticketOfSession(id)
+            return id === masterId || !!(ticket && store.tickets.get(ticket))
+          },
+        }))
+      })
+      this.disposers.push(() => { void registration.dispose() })
       this.ready = Promise.resolve().then(() => this.initialize())
     } catch (error) {
       // Release the database and state lock if initialization fails so an in-process restart can reacquire them.
@@ -265,7 +278,7 @@ export class Runtime extends Service implements SourceHost {
   httpHost(): HttpHost {
     const runtime = this
     const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
-    return { project: this.project, commands: this.commands, store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, issues: this.issues, workflows: this.workflows,
+    return { project: this.project, store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, issues: this.issues, workflows: this.workflows,
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),

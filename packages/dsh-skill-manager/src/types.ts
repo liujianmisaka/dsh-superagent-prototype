@@ -1,4 +1,6 @@
 /** Public v1 contracts. Paths are supplied by the host, never by browser mutation requests. */
+import type { PluginProject, ActivePlugins } from './stages.ts'
+export type { PluginProject, Plugin, PluginList, PluginView } from './stages.ts'
 export interface Workspace { id: string; title: string; path: string }
 export interface Registration {
   title: string; path: string; stateDir?: string
@@ -21,7 +23,7 @@ export interface Entry {
   id: string; name: string; workspace: string; deleted: boolean; enabled: boolean; current: number; history: Revision[]
   policies: Record<string, Policy>
 }
-export interface Library { generation: number; workspaces: Workspace[]; entries: Entry[] }
+export interface Library { pluginProjects: { id: string; title: string; workspace?: string }[]; generation: number; workspaces: Workspace[]; entries: Entry[] }
 export type Mutation =
   | { kind: 'adopt'; token: string; global: boolean }
   | { kind: 'configure'; id: string; workspace: string; mode: Mode; pin: number | null }
@@ -30,6 +32,8 @@ export interface SkillRef { id: string; revision?: number }
 export interface LockedSkill { id: string; revision: number; name: string; hash: string; workspace: string }
 export interface ManagedSkill extends LockedSkill { directory: string; content: string; metadata: Revision }
 export interface SkillManagerService {
+  activePlugins(stateDir: string): ActivePlugins
+  registerPluginProject(project: PluginProject): () => void
   registerWorkspace(workspace: Registration): () => void
   discover(scope: string): Promise<Scan>
   list(): Library

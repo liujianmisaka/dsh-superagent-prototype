@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { defaults, discoverPlugins, ExtensionConflict, Extensions, parsePlugin } from '../src/app/extensions.ts'
+import { defaults, discoverPlugins, StageConflict, WorkflowStages } from '../src/app/stages.ts'
+import { parsePlugin } from '../packages/dsh-skill-manager/src/manifests.ts'
+import { SkillLibrary, PluginConflict } from '../packages/dsh-skill-manager/src/library.ts'
 import { Store } from '../src/app/store.ts'
 import { Prompts } from '../src/app/prompts.ts'
-import { emptyExtensions, resolveSkills, STAGES, type ExtensionConfig } from '../src/extensions.ts'
+import { resolveSkills, STAGES, type StageLayers } from '../src/stages.ts'
 import { Commands } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 
@@ -26,7 +28,7 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'extension test ')) })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 it('resolves all built-ins, then enabled plugins in order, then project policy without shadowing team skills', () => {
-  const config: ExtensionConfig = { plugins: [entry, { enabled: true, plugin: parsePlugin(markdown) }], overrides: {} }
+  const config: StageLayers = { plugins: [{ ...entry }, { enabled: true, plugin: parsePlugin(markdown) }], overrides: {} }
   const review = () => resolveSkills(defaults, config, ['stage-review']).find(item => item.stage === 'review')!
   expect(resolveSkills(defaults, config, []).map(row => row.stage)).toEqual(STAGES)
   expect(review()).toMatchObject({ name: 'stage-stage-review', sources: ['builtin-development', 'team', 'database'] })
@@ -42,7 +44,7 @@ it('resolves all built-ins, then enabled plugins in order, then project policy w
 
 it('permits manifest replacement before later extensions and the final project layer', () => {
   const replacement = parsePlugin(yaml.replace('stage: review', 'stage: review\n      mode: replace'))
-  const config: ExtensionConfig = { plugins: [{ plugin: replacement, enabled: true }, { plugin: parsePlugin(markdown), enabled: true }],
+  const config: StageLayers = { plugins: [{ plugin: replacement, enabled: true }, { plugin: parsePlugin(markdown), enabled: true }],
     overrides: { review: { mode: 'extend', content: 'Additional' } } }
   expect(resolveSkills(defaults, config, []).find(row => row.stage === 'review')).toMatchObject({
     sources: ['team', 'database', 'project'], content: 'Look for lost updates.\n\nCheck migrations.\n\nAdditional'
@@ -59,33 +61,55 @@ it('accepts standalone Markdown with a chosen slot and rejects executable or mal
     yaml.replace('Look for lost updates.', '"   "'), 'x'.repeat(100001)]) expect(() => parsePlugin(invalid)).toThrow()
 })
 
-it('keeps per-project versions across restart and restores without rewriting previous prompts or accepting stale edits', () => {
+it('stores stage and plugin versions independently, including reopen, stale edits and resets', () => {
   const path = join(root, 'db')
-  const store = new Store(path)
+  const catalog = join(root, 'manager')
+  const open = () => {
+    const store = new Store(path)
+    const manager = new SkillLibrary(catalog, () => [], root)
+    manager.registerPluginProject({ stateDir: root, title: 'App' })
+    const id = manager.list().pluginProjects[0]!.id
+    const prompts = new Prompts(store, () => 100000, () => undefined, () => false, true, () => manager.activePlugins(root))
+    return { store, manager, id, prompts, stages: prompts.stages }
+  }
+  const first = open()
+  const overrides = { review: { mode: 'extend', content: 'Check Windows.' } }
   try {
-    const prompts = new Prompts(store, () => 100000, () => undefined, () => false, true)
+    const { stages, prompts, manager, id } = first
     prompts.save({ ...prompts.current().config, skills: { legacy: 'Existing' } }, 0, 'panel')
-    const registry = prompts.extensions
-    registry.save({ baseRevision: 0, config: { plugins: [entry], overrides: {} } })
-    expect(() => registry.save({ baseRevision: 0, config: emptyExtensions() })).toThrow(ExtensionConflict)
-    for (const config of [{ plugins: [entry, entry], overrides: {} }, { plugins: [], overrides: { other: {} } },
-      { plugins: [{ ...entry, plugin: { ...plugin, command: 'test' } }], overrides: {} }]) {
-      expect(() => registry.save({ baseRevision: 1, config })).toThrow()
-    }
-    expect(() => new Extensions(store, () => 100).save({ baseRevision: 1, config: registry.current().config })).toThrow('limit')
-    expect(registry.current().revision).toBe(1)
-  } finally { store.close() }
-  const reopened = new Store(path), second = new Store(join(root, 'other'))
+    stages.save({ baseRevision: 0, overrides })
+    expect(() => stages.save({ baseRevision: 0, overrides: {} })).toThrow(StageConflict)
+    expect(() => stages.save({ baseRevision: 1, overrides: { invalid: {} } })).toThrow()
+    expect(() => stages.save({ baseRevision: 1, overrides, plugins: [] })).toThrow()
+    expect(() => new WorkflowStages(first.store, () => 10).save({ baseRevision: 1, overrides })).toThrow('limit')
+    for (const rows of [[entry, entry], [{ ...entry, plugin: { ...plugin, command: 'test' } }]])
+      expect(() => manager.savePlugins(id, 0, rows)).toThrow()
+    manager.savePlugins(id, 0, [entry])
+    expect(() => manager.savePlugins(id, 0, [])).toThrow(PluginConflict)
+    expect(stages.view([]).history).toHaveLength(2)
+    expect(stages.resolve(stages.current(), []).find(row => row.stage === 'review')!.content)
+      .toContain('Look for lost updates.\n\nCheck Windows.')
+    expect(manager.list().generation).toBe(0)
+  } finally { first.store.close(); first.manager.close() }
+  const second = open()
   try {
-    const prompts = new Prompts(reopened, () => 100000, () => undefined, () => false, true)
-    const registry = prompts.extensions
-    expect(registry.current().config.plugins).toEqual([entry])
-    registry.save({ baseRevision: 1, config: registry.view([], true, 0).shown.config })
-    expect(registry.view([], true, 1).shown.config.plugins).toEqual([entry])
-    expect(registry.current()).toMatchObject({ revision: 2, config: emptyExtensions() })
+    const { stages, prompts, manager, id } = second
+    expect(stages.current()).toMatchObject({ revision: 1, overrides, plugins: [entry], pluginRevision: 1 })
+    stages.save({ baseRevision: 1, overrides: stages.view([], 0).overrides })
+    expect(manager.plugins(id).plugins).toEqual([entry])
+    expect(manager.plugins(id).history).toHaveLength(2)
+    manager.savePlugins(id, 1, manager.plugins(id, 0).plugins)
+    expect(stages.view([])).toMatchObject({ revision: 2, overrides: {}, plugins: [], pluginRevision: 2 })
+    expect(stages.view([], 1).overrides).toEqual(overrides)
+    expect(manager.plugins(id, 1).plugins).toEqual([entry])
     expect(prompts.current()).toMatchObject({ revision: 1, config: { skills: { legacy: 'Existing' } } })
-    expect(new Extensions(second, () => 100000).current()).toMatchObject({ revision: 0, config: emptyExtensions() })
-  } finally { second.close(); reopened.close() }
+    expect(() => manager.plugins('invalid')).toThrow()
+    expect(() => manager.plugins(id, 99)).toThrow()
+    expect(manager.activePlugins(join(root, 'other')).plugins).toEqual([])
+    manager.savePlugins(id, 2, [{ ...entry, enabled: false }])
+    expect(manager.activePlugins(root).plugins).toEqual([])
+    expect(manager.plugins(id).plugins).toHaveLength(1)
+  } finally { second.store.close(); second.manager.close() }
 })
 
 it('discovers only committed plugin files and resolves skill directories in the same Git snapshot', async () => {

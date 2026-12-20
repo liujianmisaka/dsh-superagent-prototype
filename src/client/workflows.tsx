@@ -122,6 +122,7 @@ function Workflow({ issue }: { issue: Issue }) {
           {node.state === 'blocked' && <Button disabled={busy || closed} onClick={() => submit({ ...current, kind: 'retry', node: node.id })}>{t('workflow.retry')}</Button>}
         </div>
         <div className="dt-mono">{node.id} {node.dependsOn.length > 0 && '← ' + node.dependsOn.join(', ')} · {node.role} · {node.contract} · {node.writes.join(', ') || t('workflow.reads')}</div>
+        {!!node.moduleSkills?.length && <div className="dt-hint">{t('stageSkill.stages')} · {node.moduleSkills.map(s => t(`stageSkill.${s}`)).join(' + ')}</div>}
         {node.graph && <div className="dt-hint">{node.graph.instructions} · ≤ {node.graph.maxTasks} · {node.graph.allowRoles.join(', ')} · {node.graph.writes.join(', ') || t('workflow.reads')}</div>}
         {node.acceptance.length > 0 && !node.graph && <div className="dt-hint">{node.acceptance.join(' · ')}</div>}
         {node.error && <p className="dt-error">{node.error}</p>}

@@ -24,7 +24,7 @@ See [Windows and local issue setup](docs/local-issues.md) for the PowerShell lau
 
 ## Project skills and declarative plugins
 
-Open **SuperAgent → Settings → Skills & plugins** to configure the nine built-in stage skills, import trusted declarative plugins and preview project overrides. See the [project skills guide](docs/project-skills.md) for the v1 format and examples.
+Open **Superagent → Workflows → Stage skills** to customize the nine stages. Bind skills to roles and modules in the template editor. Use **Skill Manager → Declarative plugins** to import, enable and version project plugins. See the [project skills guide](docs/project-skills.md) for the v1 format and examples.
 
 ## GitHub setup
 

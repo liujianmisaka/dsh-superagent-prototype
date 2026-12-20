@@ -1,6 +1,6 @@
 /** Versioned workflow contracts. The planner can propose tasks, never new roles or permissions. */
 import { z } from 'zod'
-import { STAGES } from './extensions.ts'
+import { STAGES } from './stages.ts'
 import { RoleModelSchema } from './policy.ts'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)

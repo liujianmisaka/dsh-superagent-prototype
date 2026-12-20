@@ -4,6 +4,7 @@ import { stringify } from 'yaml'
 import type { ApiResponse } from '../app/api.ts'
 import type { LibraryRequest } from '../app/template-library.ts'
 import { usePoll } from './api.ts'
+import { StageBindings, StageEditor } from './stages.tsx'
 import { Button } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 
@@ -32,6 +33,7 @@ export function TemplatePage() {
   const { data, error, reload } = usePoll(() => call('GET workflows'), [], 15000)
   const [scope, setScope] = useState<'project' | 'global'>('project')
   const [source, write] = useState(example), [samples, input] = useState('')
+  const [stages, toggleStages] = useState(false)
   const [kind, filter] = useState('Workflow')
   const [base, lock] = useState<string>()
   const [report, show] = useState<Report>()
@@ -57,7 +59,10 @@ export function TemplatePage() {
       'References resolve in project, global, then built-in order. Pin with global:id@1. Start published workflows from a local issue.'}</p>
     <div className="dt-filters">{['Workflow', 'Role', 'Module', 'Contract'].map((name, i) =>
       <Button key={name} variant={kind === name ? 'outline' : 'ghost'} onClick={() => filter(name)}>
-        {zh ? ['工作流模板', '角色', '模块', '契约'][i] : name}</Button>)}</div>
+        {zh ? ['工作流模板', '角色', '模块', '契约'][i] : name}</Button>)}
+      <Button variant={stages ? 'outline' : 'ghost'} aria-expanded={stages} onClick={() => toggleStages(!stages)}>{t('stageSkill.stages')}</Button>
+    </div>
+    {stages && <div className="dt-card"><StageEditor onSaved={async () => { show(undefined); say(''); await reload() }} /></div>}
     {!versions.length && <p className="dt-hint">{zh ? '此类资源尚未发布，可在下方编辑并发布。' : 'No resources published. Use the editor below.'}</p>}
     {versions.map(v => <div key={key(v)} className="dt-row">
       <div className="dt-row-main"><strong>{v.resource.name ?? v.resource.id}</strong><div className="dt-mono">{key(v)}</div></div>
@@ -84,6 +89,7 @@ export function TemplatePage() {
     </div>
     <p className="dt-hint">{zh ? '支持 YAML 多文档或 JSON 数组。同范围、同类型和 ID 再次发布会创建新修订。全局发布影响其他项目。' :
       'Use multiple YAML documents or a JSON array. Publishing the same ID and kind creates a revision. Global changes affect other projects.'}</p>
+    <StageBindings source={source} edit={edit} disabled={busy} />
     <textarea className="dt-textarea dt-mono" rows={16} aria-label="YAML / JSON" disabled={busy} value={source} onChange={e => edit(e.target.value)} />
     <details><summary>{zh ? '模拟输入 · 可选 JSON' : 'Simulation fixtures · optional JSON'}</summary>
       <p className="dt-hint">{zh ? '以步骤 ID 为键提供示例输出。动态步骤使用 {"build":{"tasks":[...]}}，留空时只展示拆解位置。' :

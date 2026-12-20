@@ -230,17 +230,17 @@ afterEach(async () => { expect(controller.prompt).not.toHaveBeenCalled(); await 
 it('refreshes project skills on main and worker model requests independently of legacy prompt revisions', async () => {
   const { sessionId } = await acceptedTicket()
   const name = 'dsh-superagent-stage-review'
-  const registry = runtime.prompts.extensions
+  const registry = runtime.prompts.stages
   const original = registeredSkills.get(runtime.masterId)!.get(name)
   expect(original).toContain('Review the actual diff')
-  registry.save({ baseRevision: 0, config: { plugins: [], overrides: { review: { mode: 'replace', content: 'Local review' } } } })
+  registry.save({ baseRevision: 0, overrides: { review: { mode: 'replace', content: 'Local review' } } })
   for (const id of [runtime.masterId, sessionId]) {
     expect(registeredSkills.get(id)!.get(name)).toBe(original)
     sections.get(id)!.text({ signal: new AbortController().signal })
     expect(registeredSkills.get(id)!.get(name)).toBe('Local review')
     expect(registeredSkills.get(id)!.has('dsh-superagent-github')).toBe(true)
   }
-  registry.save({ baseRevision: 1, config: { plugins: [], overrides: {} } })
+  registry.save({ baseRevision: 1, overrides: {} })
   sections.get(sessionId)!.text({ signal: new AbortController().signal })
   expect(registeredSkills.get(sessionId)!.get(name)).toBe(original)
 })

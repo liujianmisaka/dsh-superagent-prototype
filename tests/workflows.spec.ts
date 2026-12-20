@@ -147,9 +147,7 @@ it('freezes project templates and role skills, gates dispatch and blocks rejecte
   await change(custom)
   expect((await post(custom)).status).toBe(409)
   const { prompts, store } = host.runtime
-  const skill = (baseRevision: number, content: string) => prompts.extensions.save({ baseRevision, config: {
-    plugins: [], overrides: { review: { mode: 'replace', content } },
-  } })
+  const skill = (baseRevision: number, content: string) => prompts.stages.save({ baseRevision, overrides: { review: { mode: 'replace', content } } })
   skill(0, 'first review')
   await change({ ...start(), templateId: 'project', revision: 1 })
   skill(1, 'another review')
@@ -230,4 +228,50 @@ patches:
   await control('confirm')
   expect(view().state).toBe('completed')
   expect(view().definition?.sources).toContain('Workflow project:restricted@1')
+}, 60000)
+
+it('combines nested module and role skills once and freezes the guidance for dynamic workers', async () => {
+  const { workflows, prompts, store } = host.runtime
+  const library = workflows!.library
+  const source = `apiVersion: 2
+kind: Module
+id: build-module
+skills: [documentation, testing]
+steps:
+  - id: split
+    type: task-graph
+    role: architect
+    allowRoles: [developer]
+    writes: [src]
+    instructions: Plan a small change
+---
+apiVersion: 2
+kind: Module
+id: outer
+skills: [review, documentation]
+steps:
+  - {type: module, id: build, uses: build-module}
+---
+apiVersion: 2
+kind: Workflow
+id: scoped
+steps:
+  - {type: module, id: group, uses: outer}
+  - {type: module, id: independent, uses: design, dependsOn: [group]}`
+  await library.process({ kind: 'publish', generation: library.generation(), scope: 'project', source })
+  const launch = { kind: 'launch', reference: 'project:scoped@1', generation: library.generation(), requestId: randomUUID(), issueRevision: 1 }
+  const overrides = { documentation: { mode: 'replace', content: 'Prepare release notes' } }
+  prompts.stages.save({ baseRevision: 0, overrides })
+  expect((await post(launch)).status).toBe(409)
+  await change({ ...launch, generation: library.generation() })
+  prompts.stages.save({ baseRevision: 1, overrides: {} })
+  await control('confirm')
+  const planner = 'group--build--split'
+  const tasks = [code('one', 'src/main.ts')]
+  await report(planner, { tasks })
+  await control('approve', { tasks })
+  const bound = store.get(KV.workflows.binding(ticket(planner + '--one')))!
+  expect(bound.skills.map(s => s.stage)).toEqual(['implementation', 'testing', 'review', 'documentation'])
+  expect(bound.skills.find(s => s.stage === 'documentation')!.content).toBe('Prepare release notes')
+  expect(view().nodes.find(n => n.id === 'independent--design')!.moduleSkills).toBeUndefined()
 }, 60000)

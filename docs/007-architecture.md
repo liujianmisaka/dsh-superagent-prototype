@@ -332,7 +332,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/settings-history.ts` | `policyHistory`: each saved settings revision with what it changed from the one before |
 | `src/app/prompts.ts` | Prompts, `builtInParts`, the built-in parts a team may override, and `promptParts`, the order of a role's prompt sections |
 | `src/app/context.ts` | The built-in prompt text, read from `prompts/`, and the transcript entries Sessions read |
-| `src/app/extensions.ts` | Project extension revisions, manifest validation and discovery from tracked Git blobs |
+| `packages/dsh-skill-manager/src/stages.ts` | Stage names, plugin manifests and project contracts |
+| `packages/dsh-skill-manager/src/manifests.ts` | Data-only plugin imports and tracked manifest discovery |
+| `packages/dsh-skill-manager/src/plugins.tsx` | Declarative plugin drafts and per-project plugin history |
+| `src/app/stages.ts` | Workflow stage revisions and tracked Git reader for Skill Manager |
 | `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
 | `src/app/sessions.ts` | Sessions |
 | `src/app/delivery.ts` | `AgentDelivery`: delivers a message to a DeepSeek Harness agent once per request id, also across a restored Session |
@@ -349,7 +352,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/executor.ts` | An Executor Session's tools |
 | `src/workflow-template.ts` | Workflow v2 resources, module compilation, contracts and simulation |
 | `src/workflow.ts` | Workflow v1 contracts, graph validation and path scope rules |
-| `src/extensions.ts` | Stage identifiers and ordered composition of built-in, plugin and project skills |
+| `src/stages.ts` | Stage identifiers and ordered composition of built-in, plugin and project skills |
 | `src/lan.ts` | Private IPv4 validation and local interface selection for both launchers |
 | `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
 | `src/app/api.ts` | `Api`, every route with its parameters, query, body and response, and the filters of the lists; it imports only types, so the panel bundles it |
@@ -386,7 +389,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
-| `src/client/extensions.tsx` | Per-project stage overrides, plugin imports and revision restore |
+| `src/client/stages.tsx` | Project stage overrides, history and role/module binding editor |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
 | `src/client/workflows.tsx` | Workflow editor, plan approval, node progress and history |
 | `src/client/issues.tsx` | Local issue list, editor, dispatch and delivery history |
@@ -441,7 +444,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/tools.spec.ts` | The Sessions' tools: what `orchestrator_read` reads for each role, and the shapes and checks of the other main Session tools |
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |
-| `tests/extensions.spec.ts` | Declarative plugins, composition, version history, discovery and isolation |
+| `tests/stages.spec.ts` | Declarative plugins, composition, version history, discovery and isolation |
 | `tests/lan.spec.ts` | LAN address discovery, ambiguity and explicit binding restrictions |
 | `tests/http.spec.ts` | The same-origin, loopback and LAN checks, the status of each kind of failure, the body limit, path parameters and queries |
 | `tests/settings.spec.ts` | Settings saves that race a model or account check, a Policy sync that a save outran, and the refusals of the pause, a sync and a block |
@@ -496,7 +499,7 @@ A generated column is computed from its row's JSON and is empty outside its set,
 | Settings versions | `settings-revision`, `settings-version:<n>`, `settings-block-revision:<block>`; snapshots include origin, Policy version and affected Tickets |
 | Prompt versions | `prompt-revision`, `prompt-version:<n>` |
 | Main Session | `master-id` |
-| Project extensions | `extensions-revision` and `extensions-version:<revision>` |
+| Workflow stage guidance | `workflow-stages-revision` and `workflow-stages-version:<revision>` |
 | Session prompt history | `session-prompts:<session id>` |
 | Source state | Read positions such as `github-cursor:<number>`, PR CI fingerprints and seen Feishu-topic messages; keys begin with the kind or `thread-` plus a Thread key |
 | Display names | `source-labels:<source id>` |

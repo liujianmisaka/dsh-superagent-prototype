@@ -1,24 +1,14 @@
-/** Stable v1 skill slots. Plugins supply guidance only. Tool permissions stay with the host. */
-export const STAGES = ['analysis', 'planning', 'design', 'implementation', 'testing', 'review', 'refactor', 'documentation', 'delivery'] as const
-export type Stage = typeof STAGES[number]
-export type Mode = 'inherit' | 'extend' | 'replace'
-export interface StageSkill { stage: Stage; content: string; mode?: Exclude<Mode, 'inherit'> }
-export type Plugin = {
-  apiVersion: 1
-  id: string
-  name: string
-  version: string
-  contributes: { skills: StageSkill[] }
-}
-export interface ExtensionConfig {
-  plugins: { plugin: Plugin; enabled: boolean }[]
-  overrides: Partial<Record<Stage, { mode: Exclude<Mode, 'inherit'>; content: string }>>
-}
+import { STAGES, type Stage, type Mode, type Plugin, type StageSkill, type PluginList } from '../packages/dsh-skill-manager/src/stages.ts'
+export { STAGES, type Stage, type Mode, type Plugin, type StageSkill }
 
-export const emptyExtensions = (): ExtensionConfig => ({ plugins: [], overrides: {} })
+export type StageOverrides = Partial<Record<Stage, { mode: Exclude<Mode, 'inherit'>; content: string }>>
+export interface StageLayers {
+  plugins: PluginList
+  overrides: StageOverrides
+}
 
 /** Ordered layers shared by the panel preview and runtime. Keep legacy team names intact on collisions. */
-export function resolveSkills(defaults: Plugin, config: ExtensionConfig, teamNames: string[]) {
+export function resolveSkills(defaults: Plugin, config: StageLayers, teamNames: string[]) {
   const layers = [defaults, ...config.plugins.filter(entry => entry.enabled).map(entry => entry.plugin)]
   return STAGES.map(stage => {
     const parts: { source: string; content: string }[] = []

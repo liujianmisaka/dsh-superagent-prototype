@@ -34,7 +34,8 @@ const latest = (resources: ResourceVersion[]) => {
 /** Project-specific view over two append-only SQLite catalogs. */
 export class TemplateLibrary {
   constructor(private readonly project: DatabaseSync, private readonly global: DatabaseSync,
-    private readonly repository: string, private readonly manager: () => SkillManagerService | undefined) {
+    private readonly repository: string, private readonly manager: () => SkillManagerService | undefined,
+    private readonly stageGeneration: () => string = () => '0.-1') {
     for (const db of new Set([project, global])) db.exec(`CREATE TABLE IF NOT EXISTS workflow_resource(
       scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY(scope,kind,id,revision))`)
@@ -54,7 +55,7 @@ export class TemplateLibrary {
   }
   generation() {
     const count = (db: DatabaseSync, scope: Space) => db.prepare('SELECT max(rowid) AS n FROM workflow_resource WHERE scope=?').get(scope)!.n ?? 0
-    return [count(this.global, 'global'), count(this.project, 'project'), this.manager()?.list().generation ?? -1].join('.')
+    return [count(this.global, 'global'), count(this.project, 'project'), this.manager()?.list().generation ?? -1, this.stageGeneration()].join('.')
   }
   private rows() { return [...history(this.project, 'project'), ...history(this.global, 'global'), ...builtins] }
   options() {

@@ -1,7 +1,7 @@
 /** Declarative workflow resources. Resolution and simulation have no access to the executor or Git. */
 import { z } from 'zod'
 import { parseAllDocuments } from 'yaml'
-import { STAGES } from './extensions.ts'
+import { STAGES } from './stages.ts'
 import { RoleModelSchema } from './policy.ts'
 import { defaultTemplate, examples, covers, overlaps, parseOutput, planSchema, writePath,
   type Role, type Task, type Output } from './workflow.ts'
@@ -12,11 +12,13 @@ const ref = z.string().regex(/^(?:(?:builtin|global|project):)?[a-z][a-z0-9-]{0,
 const text = z.string().trim().min(1).max(4000)
 const name = z.string().trim().min(1).max(240)
 const meta = { apiVersion: z.literal(2), id, name: name.optional() }
+const stageSkills = z.array(z.enum(STAGES)).max(STAGES.length)
+  .refine(items => new Set(items).size === items.length, 'Duplicate stage skill').default([])
 const role = z.strictObject({ ...meta, kind: z.literal('Role'), instructions: text, access: z.enum(['read', 'write']),
-  skills: z.array(z.enum(STAGES)).max(9).default([]), model: RoleModelSchema.optional(),
+  skills: stageSkills, model: RoleModelSchema.optional(),
   managed: z.array(z.strictObject({ skill: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(100),
     revision: z.number().int().positive().optional(), optional: z.boolean().default(false) })).max(24).default([]),
-}).refine(r => new Set(r.skills).size === r.skills.length && new Set(r.managed.map(s => s.skill)).size === r.managed.length, 'Duplicate role skill')
+}).refine(r => new Set(r.managed.map(s => s.skill)).size === r.managed.length, 'Duplicate role skill')
 const contract = z.strictObject({ ...meta, kind: z.literal('Contract'), base: z.enum(['analysis.v1', 'code.v1', 'review.v1']),
   fields: z.record(id, z.enum(['string', 'number', 'boolean', 'strings'])).refine(v => Object.keys(v).length > 0 && Object.keys(v).length <= 24),
 })
@@ -32,7 +34,7 @@ const step = z.discriminatedUnion('type', [
     writes, maxTasks: z.number().int().min(1).max(16).default(8), instructions: text }),
 ])
 const steps = z.array(step).min(1).max(64)
-const moduleSchema = z.strictObject({ ...meta, kind: z.literal('Module'), steps,
+const moduleSchema = z.strictObject({ ...meta, kind: z.literal('Module'), steps, skills: stageSkills,
   inputs: z.record(id, output).default({}), output: id.optional() })
 const patch = z.discriminatedUnion('op', [
   z.strictObject({ op: z.enum(['before', 'after', 'replace']), target: id, step }),
@@ -53,6 +55,7 @@ export type ResolvedRole = Role & { managed: z.infer<typeof role>['managed']; lo
 export type Graph = Extract<Step, { type: 'task-graph' }>
 export type StageNode = Omit<Task, 'contract'> & {
   contract: Task['contract'] | 'plan.v1' | 'approval'
+  moduleSkills?: Role['skills']
   input?: Record<string, string>; custom?: Custom; graph?: Graph
 }
 export interface Compiled {
@@ -185,7 +188,7 @@ export function compile(resources: ResourceVersion[], reference: string): Compil
   const nodes: StageNode[] = []
   type Result = { exits: string[]; value?: StageNode }
   const schemaFor = (key: string) => key.endsWith('.v1') ? key : get('Contract', key)
-  function flatten(steps: Step[], prefix: string, parents: string[], params: Map<string, Result>, stack: Resource[], exported?: string): Result {
+  function flatten(steps: Step[], prefix: string, parents: string[], params: Map<string, Result>, stack: Resource[], moduleSkills: Role['skills'] = [], exported?: string): Result {
     const waiting = new Map(steps.map(s => [s.id, s]))
     if (!waiting.size || waiting.size !== steps.length) throw new Error('Expected nonempty steps with unique IDs in ' + (prefix || spec.id))
     const done = new Map<string, Result>()
@@ -211,7 +214,7 @@ export function compile(resources: ResourceVersion[], reference: string): Compil
         if (stack.includes(mod) || stack.length >= 8) throw new Error('Module cycle or depth exceeded: ' + s.uses)
         if (inputs.size !== Object.keys(mod.inputs).length || Object.entries(mod.inputs).some(([key, value]) =>
           !s.input[key] || schemaFor(s.input[key]!.contract) !== schemaFor(value))) throw new Error('Module input mismatch: ' + id)
-        done.set(s.id, flatten(mod.steps, id + '--', dependsOn, inputs, [...stack, mod], mod.output))
+        done.set(s.id, flatten(mod.steps, id + '--', dependsOn, inputs, [...stack, mod], unique([...moduleSkills, ...mod.skills]), mod.output))
         continue
       }
       const node: StageNode = { id, title: s.title ?? s.id, dependsOn, input: fields,
@@ -229,6 +232,7 @@ export function compile(resources: ResourceVersion[], reference: string): Compil
         for (const alias of s.allowRoles) if (bind(alias).access === 'write' && !s.writes.length) throw new Error('Missing graph write scope')
         Object.assign(node, { role: s.role, contract: 'plan.v1', graph: s, acceptance: [s.instructions] })
       }
+      if (moduleSkills.length && s.type !== 'approval') node.moduleSkills = moduleSkills
       nodes.push(node)
       done.set(s.id, { exits: [id], value: s.type === 'agent' ? node : undefined })
     }
@@ -254,7 +258,7 @@ export function proposal(roles: Role[], graph: Graph, raw: unknown) {
 }
 export function expandGraph(nodes: StageNode[], planner: StageNode, tasks: Task[]): StageNode[] {
   const prefix = planner.id + '--'
-  const children = tasks.map(t => ({ ...t, id: prefix + t.id, input: planner.input,
+  const children = tasks.map(t => ({ ...t, id: prefix + t.id, input: planner.input, moduleSkills: planner.moduleSkills,
     dependsOn: unique([...planner.dependsOn, planner.id, ...t.dependsOn.map(id => prefix + id)]) }))
   if (children.some(child => nodes.some(n => n.id === child.id))) throw new Error('Duplicate graph expansion')
   for (const node of nodes) if (node.dependsOn.includes(planner.id)) {

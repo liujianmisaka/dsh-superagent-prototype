@@ -15,7 +15,7 @@ import { SKILL_PREFIX, type Prompts } from './prompts.ts'
 import type { Store } from './store.ts'
 
 export interface SavedTemplate { revision: number; template: Template }
-type Skills = ReturnType<Prompts['extensions']['resolve']>
+type Skills = ReturnType<Prompts['stages']['resolve']>
 interface Attempt {
   ticket: string; base: string; started: string; error?: string; head?: string; output?: StageResult; integrated?: string
 }
@@ -28,7 +28,7 @@ interface Run {
   template: Template; revision: number
   id: string; request: string; issue: Issue; created: string; updated: string; templateRevision: number
   state: 'planning' | 'approval' | 'running' | 'completed' | 'cancelled'; paused: boolean
-  promptRevision: number; extensionRevision: number; policy: string; skills: Skills; model: RoleModel | null
+  promptRevision: number; stageRevision: number; pluginRevision: number | null; policy: string; skills: Skills; model: RoleModel | null
   base: string; integrated: string; nodes: Node[]; draft: Task[]; approved?: string
 }
 export interface WorkflowBinding {
@@ -62,7 +62,8 @@ function stageInput(run: Run, node: Node) {
 }
 
 function binding(run: Run, node: Node, ticket: string): WorkflowBinding {
-  const role = run.template.roles.find(role => role.id === node.role)!
+  const assigned = run.template.roles.find(role => role.id === node.role)!
+  const role = node.moduleSkills?.length ? { ...assigned, skills: [...new Set([...assigned.skills, ...node.moduleSkills])] } : assigned
   const skills = role.skills.map(stage => run.skills.find(skill => skill.stage === stage)!)
   const locked = run.definition?.roles.find(r => r.id === node.role)?.locked
   const { contract, id } = node
@@ -177,14 +178,15 @@ export class Workflows {
   private start(issue: Issue, saved: SavedTemplate, action: Extract<WorkflowAction, { kind: 'start' | 'launch' }>, base: string, definition?: Compiled) {
     const auto = action.kind === 'start' && action.auto
     const prompt = this.prompts.current()
-    const extension = this.prompts.extensions.current()
+    const stages = this.prompts.stages.current()
     const settings = this.store.settings()
     const template = saved.template
-    const skills = this.prompts.extensions.resolve(extension.config, Object.keys(prompt.config.skills))
-      .filter(skill => template.roles.some(role => role.skills.includes(skill.stage)))
+    const skills = this.prompts.stages.resolve(stages, Object.keys(prompt.config.skills))
+      .filter(skill => template.roles.some(role => role.skills.includes(skill.stage))
+        || definition?.nodes.some(node => node.moduleSkills?.includes(skill.stage)))
     this.save({ definition, id: randomUUID(), request: action.requestId, issue, created: now(), updated: now(),
       revision: 0, templateRevision: saved.revision, template, state: auto ? 'planning' : 'approval', paused: false,
-      promptRevision: prompt.revision, extensionRevision: extension.revision, policy: policyVersion(settings), skills, model: settings.executor.model,
+      promptRevision: prompt.revision, stageRevision: stages.revision, pluginRevision: stages.pluginRevision, policy: policyVersion(settings), skills, model: settings.executor.model,
       base, integrated: base, draft: auto || definition ? [] : template.tasks,
       nodes: definition ? definition.nodes.map(queued) : auto ? [{ id: 'planner', title: 'Plan #' + issue.id, role: template.planner, contract: 'plan.v1',
         dependsOn: [], acceptance: ['Produce an actionable dependency graph for the issue'], writes: [], attempts: [], state: 'queued' }] : [] })
