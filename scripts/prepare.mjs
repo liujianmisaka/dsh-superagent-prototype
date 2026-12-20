@@ -1,7 +1,7 @@
 // The pre-install checks use only Node built-ins. Run from the checkout root.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 const [mode, argument] = process.argv.slice(2)
 const stamp = 'node_modules/.dsh-superagent-build.json'
@@ -59,26 +59,9 @@ function inspect() {
   return { action: ready ? 'ready' : 'build', manager: pkg.packageManager, key }
 }
 
-// Harness may rewrite the original JSON patch as YAML. Read only the launcher settings.
-async function profile(dir) {
-  const file = join(dir, 'cordis.patch.yml')
-  if (!existsSync(file)) throw Error('已有配置目录缺少 cordis.patch.yml，请检查 DSH_HOME 和配置名称，或从备份恢复。')
-  const raw = text(file)
-  let rows
-  try { rows = JSON.parse(raw) } catch {
-    try { rows = (await import('yaml')).parse(raw) }
-    catch { throw Error('无法读取已有的 cordis.patch.yml，请检查配置格式。') }
-  }
-  const config = Array.isArray(rows) && rows.find(r => r?.id === 'dsh-superagent')?.config
-  // A classic GitHub profile may specify only the state directory.
-  if (!config?.stateDir)
-    throw Error('已有配置中没有 SuperAgent 数据目录，请核对配置名称。不会覆盖已有数据。')
-  return { multi: !!config.multiProject, repository: config.localRepository, ref: config.localRef, state: config.stateDir }
-}
-
 try {
-  if (!['check', 'built', 'profile'].includes(mode)) throw Error('未知检查操作。')
-  console.log(JSON.stringify(mode === 'profile' ? await profile(resolve(argument)) : inspect()))
+  if (!['check', 'built'].includes(mode)) throw Error('未知检查操作。')
+  console.log(JSON.stringify(inspect()))
 } catch (error) {
   console.error('SuperAgent 启动检查失败。' + error.message)
   process.exitCode = 1

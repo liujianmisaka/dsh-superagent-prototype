@@ -4,14 +4,14 @@ An independent DeepSeek Harness 0.3.0-rc.4 plugin with a Web sidebar, a native s
 
 ## Install
 
-For an existing Windows SuperAgent profile, stop the server and run from the checkout root with the same profile and DSH home as before.
+On Windows, `start` and `init` check both SuperAgent and Skill Manager and repair missing links and bundle registrations. To repair Skill Manager alone, stop the server and run the first command from the checkout root with the same profile and DSH home as before. The second command starts the server.
 
 ```powershell
 pwsh -File ./scripts/dsh-superagent.ps1 install-skills -MultiProject
 pwsh -File ./scripts/dsh-superagent.ps1 start -MultiProject
 ```
 
-Omit `-MultiProject` for a single repository. Use `-ProfileName` for a named profile. New Windows profiles created by the launcher include both bundles. Restarting an existing installation leaves its plugin list alone.
+Omit `-MultiProject` for a single repository. Use `-ProfileName` for a named profile.
 
 To add or remove the plugin independently on Linux or Windows, use the CLI for an existing Harness web profile. Set `DSH_HOME` to its home first. Run from the checkout root, replacing `my-web` with your profile name.
 

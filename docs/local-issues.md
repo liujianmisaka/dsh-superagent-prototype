@@ -18,9 +18,10 @@ For a single project, provide the Git working tree root with at least one commit
 ./scripts/dsh-superagent.ps1 start
 ```
 
-- The launcher uses the pnpm version pinned in `package.json`. It can prepare a checkout-local copy under `.artifacts` using npm or Corepack. The first installation may need network access. No global installation is changed.
+- The launcher keeps the exact pnpm release pinned in `package.json` under `.artifacts/pnpm-<version>`. It uses npm to download that copy, with Corepack or pnpm as a fallback. First use may require network access. The same private entry point handles builds, dependency installation and Harness plugin operations, even when a different pnpm is on PATH. No global installation is changed.
 - It installs missing or changed dependencies with `pnpm install --frozen-lockfile`. The first run with this launcher builds both plugins with `pnpm build`. Later starts compare source, shared UI, build settings, dependency files and generated JavaScript against the last successful build in `node_modules/.dsh-superagent-build.json`. An up-to-date profile can start without fetching packages.
-- Use `init` instead of `start` to prepare only. Both commands reuse existing settings. If the profile is incomplete or a data directory exists without its profile, check `DSH_HOME`, the profile name and backups. Do not delete the state directory to bypass this check.
+- Use `init` instead of `start` to prepare only. Both commands save new settings before registering plugins and repair missing local links or bundle registrations on subsequent runs. If a plugin operation fails, resolve the reported problem and repeat the command. Windows links use `link:D:/path/to/checkout` so pnpm treats them as local paths.
+- A recognized, empty Harness Web template left by an earlier failed setup can be completed with the original arguments. For a custom profile name, repeat `init` with `-ProfileName`. If the profile is unrecognized, points at a different installation, or your data directory has no matching configuration, check `DSH_HOME`, the profile name and backups. Keep the state directory intact.
 - `status` does not install, build or initialize anything. `install-skills` still adds the independent Skill Manager to an existing profile.
 
 The PowerShell launcher defaults to `~/.dsh-superagent` to keep SuperAgent separate from DeepSeek Desktop. It links this checkout under `profiles/superagent-local` and stores the database and worktrees under `state/superagent-local` within that home. Configure your model separately on first use.
@@ -72,7 +73,7 @@ The Linux tmux launcher accepts the same options on `start`, `restart` and `stat
 
 ## Upgrading an existing checkout
 
-Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. On Windows, run the same PowerShell start command after updating the checkout. On Linux, rebuild with `pnpm install --frozen-lockfile` and `pnpm build`. For a linked profile the original start command remains valid. To add the optional [independent Skill Manager](../packages/dsh-skill-manager/README.md) to an existing Windows profile, run `./scripts/dsh-superagent.ps1 install-skills -MultiProject` once before starting. Omit `-MultiProject` for a single repository. Avoid passing `--from-default-profile` to Harness for an existing profile.
+Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. On Windows, run the same PowerShell start command after updating the checkout. On Linux, rebuild with `pnpm install --frozen-lockfile` and `pnpm build`. For a linked profile the original start command remains valid. To check or repair only the [independent Skill Manager](../packages/dsh-skill-manager/README.md) on Windows, run `./scripts/dsh-superagent.ps1 install-skills -MultiProject`. Omit `-MultiProject` for a single repository. Avoid passing `--from-default-profile` to Harness for an existing profile.
 
 ```powershell
 # Existing multi-project profile
