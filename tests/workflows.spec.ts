@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { defaultTemplate, overlaps, planSchema, templateSchema, type Task } from '../src/workflow.ts'
+import { SkillLibrary } from '../packages/dsh-skill-manager/src/library.ts'
 import { KV } from '../src/kv.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 import { gitEnv } from './fixtures/git.ts'
@@ -362,4 +363,77 @@ it('allows only a pending launch, protects both approval gates and denies worker
   expect(view().nodes.some(n => n.id === 'build--file')).toBe(false)
   await control('cancel')
   expect(await main('workflow_status', { issueId: 1 })).toMatchObject({ state: 'cancelled' })
+}, 60000)
+
+it('locks nested module and role collections before approval and propagates only to matching dynamic children', async () => {
+  const manager = new SkillLibrary(join(root, 'catalog'), () => [], root)
+  try {
+    host.ctx.provide('skillManager', manager)
+    await vi.waitFor(() => expect(manager.spaces()).toHaveLength(1))
+    const workspace = manager.spaces()[0]!.id
+    for (const name of ['base-skill', 'code-skill']) {
+      const dir = join(root, '.agents/skills', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Test\n---\nReview this')
+    }
+    for (const { token } of (await manager.discover(workspace)).items) {
+      const state = await manager.change(manager.list().generation, { kind: 'adopt', token, global: false })
+      const id = state.entries.at(-1)!.id
+      await manager.change(state.generation, { kind: 'configure', workspace, id, mode: 'on', pin: null })
+    }
+    const [base, extra] = manager.list().entries.sort((a, b) => a.name.localeCompare(b.name))
+    const save = (name: string, members: { id: string }[]) => manager.change(manager.list().generation,
+      { kind: 'save-collection', workspace, name, title: name, members })
+    await save('common', [{ id: base!.id }])
+    await save('coding', [{ id: base!.id }, { id: extra!.id }])
+    expect(await main('skill_list', { kind: 'collection' })).toMatchObject({ total: 2 })
+    const info = await main('skill_read', { kind: 'collection', id: 'project:common' })
+    expect(JSON.parse(String(info.text))).toMatchObject([{ name: 'base-skill', enabled: true }])
+    const source = `apiVersion: 2
+kind: Role
+id: coder
+access: write
+instructions: Implement the change
+managed: [{skill: code-skill}]
+collections: [project:coding]
+---
+apiVersion: 2
+kind: Module
+id: inner
+steps:
+  - {type: task-graph, id: split, role: architect, allowRoles: [developer], writes: [src], instructions: Plan work}
+---
+apiVersion: 2
+kind: Module
+id: outer-set
+collections: [project:common]
+steps:
+  - {type: module, id: nested, uses: inner}
+---
+apiVersion: 2
+kind: Workflow
+id: grouped
+roles: {developer: coder}
+steps:
+  - {type: module, id: group, uses: outer-set}
+  - {type: module, id: independent, uses: design, dependsOn: [group]}`
+    const library = host.runtime.workflows!.library
+    const { generation } = await library.process({ kind: 'publish', scope: 'project', generation: library.generation(), source })
+    const launch = { kind: 'launch', reference: 'project:grouped@1', generation, requestId: randomUUID(), issueRevision: 1 }
+    await save('common', [{ id: base!.id }])
+    expect((await post(launch)).status).toBe(409)
+    await change({ ...launch, generation: library.generation() })
+    await save('common', [{ id: extra!.id }])
+    await manager.change(manager.list().generation, { kind: 'delete-collection', workspace, name: 'coding' })
+    await control('confirm')
+    const planner = 'group--nested--split'
+    const bound = (id: string) => host.runtime.store.get(KV.workflows.binding(ticket(id)))!.locked!
+    expect(bound(planner).map(s => s.name)).toEqual(['base-skill'])
+    const tasks = [code('one', 'src/main.ts')]
+    await report(planner, { tasks })
+    await control('approve', { tasks })
+    expect(bound(planner + '--one').map(s => s.name).sort()).toEqual(['base-skill', 'code-skill'])
+    expect(view().nodes.find(n => n.id === 'independent--design')!.moduleLocked).toBeUndefined()
+    await expect(library.prepare(launch.reference, library.generation())).rejects.toThrow(/coding/)
+  } finally { await host.runtime.stop(); manager.close() }
 }, 60000)

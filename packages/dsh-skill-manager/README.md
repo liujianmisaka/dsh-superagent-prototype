@@ -21,7 +21,7 @@ pnpm exec dsh plugin --profile my-web add "link:$PWD/packages/dsh-skill-manager"
 pnpm exec dsh plugin --profile my-web remove dsh-skill-manager
 ```
 
-Restart Harness after changing packages. Removing this plugin leaves its data on disk. The native filesystem providers can then expose source skills again. Without the plugin, SuperAgent can use built-in stage skills and project guidance. Declarative contributions require the plugin to be loaded.
+Restart Harness after changing packages. Removing this plugin leaves its data on disk. The native filesystem providers can then expose source skills again. Without the plugin, SuperAgent can use built-in stage skills and project guidance. Managed skills and collections require the plugin to be loaded.
 
 ## Use
 
@@ -49,11 +49,11 @@ Inject the optional Cordis service `skillManager`. Its public TypeScript contrac
 
 The authenticated Web endpoint is `/skill-manager/api`. It requires a same-origin request and the header `x-skill-manager: 1`. GET lists metadata. POST accepts scan, inspect and revision-checked change requests. No endpoint executes scripts or overwrites the external source.
 
-## Declarative plugins
+## Skill collections
 
-Select **Declarative plugins** and a registered SuperAgent project. Import a YAML or JSON manifest or a standalone SKILL.md into the draft. For local projects you can also scan tracked manifests at the configured Git revision. Check the instructions, enable the plugin, and save. Loading an older plugin list changes the draft until saved.
+Open **Collections**, choose a scope and create a collection from imported skills. A global collection accepts global entries. A project collection accepts visible global and project entries. Names are stable lowercase IDs. The title and membership can change. Each member follows the effective project revision unless pinned. Editing or deleting a collection does not change or enable any skill.
 
-The plugin owns validation, discovery, and the append-only `plugin_version` table in its registry. Each project has an independent revision counter keyed by its canonical state directory. A host registers the project with `registerPluginProject` and reads enabled instructions with `activePlugins`. Project guidance, ordinary skill packages, and workflow templates are versioned separately.
+The authenticated change API supports `save-collection` with workspace, name, title and members (skill IDs with optional revisions) and `delete-collection` with workspace and name. Both use the shared catalog generation for optimistic concurrency. The service exposes `queryCollections(workspace)` with scoped references and membership, without filesystem paths. SuperAgent roles and modules accept `collections: [global:quality, project:api-review]` and lock member packages at launch.
 
 ## Read-only model integration
 

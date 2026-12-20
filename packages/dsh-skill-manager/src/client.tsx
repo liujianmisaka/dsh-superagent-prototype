@@ -5,7 +5,7 @@ import type { SidebarPanelIconOwnerProps } from '@deepseek-ai/dsh-client-ui-side
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { effective, type Entry, type Library, type Mode, type Mutation, type Scan } from './types.ts'
-import { Plugins } from './plugins.tsx'
+import { Collections } from './collection-editor.tsx'
 import css from './panel.css?raw'
 
 type Inspection = { content: string; files: { path: string; hash: string; bytes: number }[] }
@@ -51,7 +51,7 @@ function Versions({ entry, t }: { entry: Entry; t: Translate }) {
 
 export function Panel({ t }: { t: Translate }) {
   const [db, set] = useState<Library>()
-  const [tab, open] = useState<'library' | 'scan' | 'trash' | 'plugins'>('library')
+  const [tab, open] = useState<'library' | 'scan' | 'trash' | 'collections'>('library')
   const [scope, select] = useState('')
   const [scan, show] = useState<Scan>()
   const [q, search] = useState(''), [error, fail] = useState(''), [busy, wait] = useState(false)
@@ -67,8 +67,6 @@ export function Panel({ t }: { t: Translate }) {
   const refresh = () => working(async () => { set(await request<Library>()); ask(undefined) })
   useEffect(() => { void refresh() }, [])
   const spaces = db?.workspaces ?? []
-  const projects = db?.pluginProjects ?? []
-  const project = projects.find(p => (p.workspace ?? p.id) === scope)
   const title = (id: string) => id ? spaces.find(w => w.id === id)?.title ?? '—' : t('全局', 'Global')
   const scanNow = () => working(async () => {
     ask(undefined)
@@ -149,27 +147,21 @@ export function Panel({ t }: { t: Translate }) {
       <small>{t('管理 Harness 使用的技能副本，保留来源目录。', 'Manage copies for Harness. Original directories stay intact.')}</small></div>
       <div className="sm-actions">
         <button disabled={busy} onClick={refresh}>{t('刷新', 'Refresh')}</button>
-        {tab !== 'plugins' && <button className="sm-primary" disabled={busy || !db} onClick={scanNow}>{t('扫描技能', 'Scan skills')}</button>}
+        {tab !== 'collections' && <button className="sm-primary" disabled={busy || !db} onClick={scanNow}>{t('扫描技能', 'Scan skills')}</button>}
       </div>
     </header>
     <div className="sm-top sm-row">
-      <div className="sm-nav">{(['library', 'scan', 'plugins', 'trash'] as const).map((id, i) =>
-        <button key={id} disabled={busy} aria-pressed={id === tab} onClick={() => { if (tab === 'plugins' && !project?.workspace) select('')
+      <div className="sm-nav">{(['library', 'scan', 'collections', 'trash'] as const).map((id, i) =>
+        <button key={id} disabled={busy} aria-pressed={id === tab} onClick={() => { if (id === 'collections' && scope === '*') select('')
           open(id); ask(undefined); tell(''); fail('') }}>
-          {[t('技能库', 'Library'), t('扫描发现', 'Discovery'), t('声明式插件', 'Declarative plugins'), t('回收站', 'Trash')][i]}</button>)}</div>
+          {[t('技能库', 'Library'), t('扫描发现', 'Discovery'), t('技能集合', 'Collections'), t('回收站', 'Trash')][i]}</button>)}</div>
       <div className="sm-actions">
-        {tab === 'plugins' ? <select aria-label={t('插件项目', 'Plugin project')} value={project ? scope : ''} disabled={busy}
-          onChange={e => { select(e.target.value); show(undefined); choose([]) }}>
-          <option value="">{t('选择项目', 'Choose project')}</option>
-          {projects.map(p => <option key={p.id} value={p.workspace ?? p.id}>{p.title}</option>)}
-        </select> : <>
         <select aria-label={t('管理范围', 'Scope')} value={scope} disabled={busy}
           onChange={e => { select(e.target.value); show(undefined); choose([]); ask(undefined); tell('') }}>
-          <option value="">{title('')}</option><option value="*">{t('全局及所有项目', 'Global and all projects')}</option>
+          <option value="">{title('')}</option>{tab !== 'collections' && <option value="*">{t('全局及所有项目', 'Global and all projects')}</option>}
           {spaces.map(w => <option key={w.id} value={w.id} title={w.path}>{w.title}</option>)}
         </select>
-        <input type="search" placeholder={t('搜索技能', 'Search skills')} value={q} onChange={e => { search(e.target.value); choose([]) }} />
-        </>}
+        {tab !== 'collections' && <input type="search" placeholder={t('搜索技能', 'Search skills')} value={q} onChange={e => { search(e.target.value); choose([]) }} />}
       </div>
     </div>
     {scope && scope !== '*' && <small>{spaces.find(w => w.id === scope)?.path}</small>}
@@ -179,9 +171,7 @@ export function Panel({ t }: { t: Translate }) {
     {confirm && <div className="sm-card sm-bar"><p>{confirm.title}</p><div className="sm-actions">
       <button className="sm-primary" disabled={busy} onClick={() => void mutate(confirm.action)}>{t('确认', 'Confirm')}</button>
       <button disabled={busy} onClick={() => ask(undefined)}>{t('取消', 'Cancel')}</button></div></div>}
-    {tab === 'plugins' ? project ? <Plugins key={project.id} project={project.id} request={request} t={t} />
-      : <p className="sm-card">{projects.length ? t('请选择要管理声明式插件的项目。', 'Select a project to manage its declarative plugins.')
-        : t('当前没有已连接的 SuperAgent 项目。', 'No SuperAgent projects are connected.')}</p>
+    {tab === 'collections' ? db && <Collections key={scope + ':' + db.generation} scope={scope} db={db} busy={busy} t={t} mutate={mutate} />
       : tab === 'scan' ? <>
       {scan && <p>{t('发现', 'Found')} {scan.items.length} · {t('跳过或失败', 'Skipped or failed')} {scan.errors.length}</p>}
       {scan && scan.errors.length > 0 && <details><summary>{t('查看扫描提示', 'View diagnostics')}</summary>

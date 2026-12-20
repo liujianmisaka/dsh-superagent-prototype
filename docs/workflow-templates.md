@@ -91,7 +91,9 @@ Paste this optional JSON into **Simulation fixtures**. Expanded IDs use `--` as 
 
 ## Stage skills
 
-Open **Workflows → Stage skills** to edit project guidance and inspect the effective text. Select a single Role or Module in YAML or JSON to edit its `skills` list with checkboxes. Module skills apply to nested steps and dynamic children in addition to role skills. Each stage is registered once per worker. Bindings publish with the resource. Project guidance has its own history, and declarative plugins have a separate history in Skill Manager. See [stage composition](project-skills.md).
+Open **Workflows → Stage skills** to edit project guidance and inspect the effective text. Select a single Role or Module in YAML or JSON to edit its `skills` list with checkboxes. Module skills apply to nested steps and dynamic children in addition to role skills. Each stage is registered once per worker. Bindings publish with the resource. Project guidance has its own revision history.
+
+In **Skill Manager → Collections**, group standard skills and optionally pin member revisions. Bind up to 16 collections per Role or Module using the checkboxes or `collections: [global:quality, project:api-review]`. Global resources can only reference global collections. Members must be enabled and model-invocable in the target project. Direct bindings and collection members are deduplicated by identity and revision. Conflicting versions fail validation, including for possible dynamic tasks. Plans freeze selected packages before approval. See the [collection example](project-skills.md).
 
 ## Inheritance and references
 
@@ -126,8 +128,8 @@ Open the local project's **main SuperAgent session**. A request such as “Creat
 | `workflow_publish` | Revalidate and append new resource versions with the exact `draftId`, `revision`, `scope` and `generation`. Published versions appear in the panel. |
 | `workflow_status` | List local issues or pass `issueId` for current issue revision, progress, approvals and history. Use `runId` and `node` to inspect a past run or a result. |
 | `workflow_run` | Submit `issueId`, `issueRevision`, `generation` and an exact `reference` such as `project:checked-feature@1`. The pending plan reserves the issue until approved and completed, or cancelled. |
-| `skill_list` | Query project-effective guidance and visible Skill Manager entries. Filter by `kind` (`stage` or `managed`) and `query`. |
-| `skill_read` | Read by `kind` and `id`. Managed skills must be enabled and allow model invocation. An optional `revision` selects a stored package. |
+| `skill_list` | Query project-effective guidance and visible Skill Manager entries. Filter by `kind` (`stage`, `managed` or `collection`) and `query`. |
+| `skill_read` | Read guidance or collection membership by `kind` and `id`. Managed skills must be enabled and allow model invocation. An optional `revision` selects a stored package. |
 
 Lists and text results expose `next_offset` for pagination. Keep the same inputs and advance `offset` until it is null. Drafts are private to the current project, including drafts targeting the global library. Editing a published resource means saving its full updated definition with the same scope, kind and ID, then publishing a new revision. Working copies persist after publication. A stale draft must be reviewed against the latest resources and saved again with the current generation before republishing. Draft revision numbers and published resource revisions are separate.
 

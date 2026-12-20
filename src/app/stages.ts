@@ -1,13 +1,10 @@
 /** Workflow stage defaults and independent per-project override revisions. */
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
-import { content, mode, readDefaults, scanManifests } from '../../packages/dsh-skill-manager/src/manifests.ts'
-import type { ActivePlugins } from '../../packages/dsh-skill-manager/src/stages.ts'
+import { parse } from 'yaml'
 import { STAGES, resolveSkills, type StageOverrides } from '../stages.ts'
 import { KV } from '../kv.ts'
 import { packagePath } from '../infra/paths.ts'
-import { localBase } from '../infra/local-git.ts'
-import type { Commands } from '../infra/commands.ts'
 import type { Store } from './store.ts'
 import { Versions } from './versions.ts'
 
@@ -16,26 +13,26 @@ export class StageError extends Error {}
 /** An editor attempted to replace newer stage guidance. */
 export class StageConflict extends Error {}
 
+const content = z.string().trim().min(1).max(32000).refine(text => !text.includes('\0'))
+const mode = z.enum(['extend', 'replace'])
 const request = z.strictObject({
   baseRevision: z.number().int().nonnegative(),
   overrides: z.partialRecord(z.enum(STAGES), z.strictObject({ mode, content })),
 })
-export const defaults = readDefaults(readFileSync(packagePath('skills', 'defaults.yaml'), 'utf8'))
-if (defaults.contributes.skills.length !== STAGES.length) throw new Error('Incomplete default skill set')
+export const defaults = z.record(z.enum(STAGES), content).parse(parse(readFileSync(packagePath('skills', 'defaults.yaml'), 'utf8')))
 
 export interface StageVersion { revision: number; savedAt: string; overrides: StageOverrides }
 const initial: StageVersion = { revision: 0, savedAt: '', overrides: {} }
 
-/** Versioned project guidance composed with currently enabled Skill Manager contributions. */
+/** Versions project guidance and resolves the effective instructions for each workflow stage. */
 export class WorkflowStages {
   private readonly versions: Versions<StageVersion>
-  constructor(store: Store, private readonly limit: () => number, private readonly active?: () => ActivePlugins | undefined) {
+  constructor(store: Store, private readonly limit: () => number) {
     this.versions = new Versions(store, KV.stages.revision, KV.stages.version)
   }
   current() {
     const { revision, overrides } = this.versions.current() ?? initial
-    const plugins = this.active?.()
-    return { revision, overrides, plugins: plugins?.plugins ?? [], pluginRevision: plugins?.revision ?? null }
+    return { revision, overrides }
   }
   view(teamNames: string[], version?: number) {
     const state = this.current()
@@ -45,7 +42,7 @@ export class WorkflowStages {
     return { ...state, overrides: shown.overrides, history, defaults, teamNames }
   }
   resolve(state: ReturnType<WorkflowStages['current']>, teamNames: string[]) {
-    return resolveSkills(defaults, state, teamNames)
+    return resolveSkills(defaults, state.overrides, teamNames)
   }
   save(raw: unknown) {
     const { baseRevision, overrides } = request.parse(raw)
@@ -55,8 +52,4 @@ export class WorkflowStages {
       return { revision, savedAt: new Date().toISOString(), overrides }
     })
   }
-}
-
-export async function discoverPlugins(commands: Commands) {
-  return scanManifests(await localBase(commands), (...args) => commands.git(args, commands.deployment.repository))
 }

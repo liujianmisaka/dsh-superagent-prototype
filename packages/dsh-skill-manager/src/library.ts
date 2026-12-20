@@ -1,5 +1,3 @@
-import { pluginList } from './manifests.ts'
-import type { PluginProject, PluginView, ActivePlugins } from './stages.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync } from 'node:fs'
@@ -7,8 +5,9 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { bundle, canonical, digest, inside, locations, message } from './scan.ts'
-import { effective, type Candidate, type Entry, type Library, type LockedSkill, type ManagedSkill, type Mutation,
+import { effective, selectedEntries, type Collection, type CollectionChange, type Candidate, type Entry, type Library, type LockedSkill, type ManagedSkill, type Mutation,
   type Registration, type Revision, type Scan, type SkillManagerService, type SkillRef, type Workspace } from './types.ts'
+import { collectionChange } from './collections.ts'
 
 type Catalog = Pick<Library, 'entries' | 'generation'>
 const workspaceId = (path: string) => digest(canonical(path))
@@ -20,59 +19,11 @@ const version = (entry: Entry, revision: number) => {
   return found
 }
 
-export class PluginConflict extends Error {}
+export class LibraryConflict extends Error {}
 
 /** A directory shared by profiles holds immutable packages and an optimistic SQLite catalog. */
 export class SkillLibrary implements SkillManagerService {
   private readonly db: DatabaseSync
-  private readonly pluginProjects = new Map<string, PluginProject>()
-  registerPluginProject(project: PluginProject) {
-    const id = workspaceId(project.stateDir)
-    if (this.pluginProjects.has(id)) throw new Error('Duplicate plugin project')
-    this.pluginProjects.set(id, project)
-    return () => { this.pluginProjects.delete(id) }
-  }
-  private pluginProject(id: string) {
-    const project = this.pluginProjects.get(id)
-    if (!project) throw new Error('Unknown plugin project')
-    return project
-  }
-  scanPlugins(id: string) {
-    const scan = this.pluginProject(id).scan
-    if (!scan) throw new Error('Plugin scanning requires a local project')
-    return scan()
-  }
-  private readPlugins(id: string, revision?: number): ActivePlugins {
-    if (revision === 0) return { revision: 0, plugins: [] }
-    const row = revision === undefined
-      ? this.db.prepare('SELECT revision, value FROM plugin_version WHERE project=? ORDER BY revision DESC LIMIT 1').get(id)
-      : this.db.prepare('SELECT revision, value FROM plugin_version WHERE project=? AND revision=?').get(id, revision)
-    if (!row && revision !== undefined) throw new Error('Unknown plugin version')
-    return { revision: Number(row?.revision ?? 0), plugins: row ? JSON.parse(String(row.value)) : [] }
-  }
-  activePlugins(stateDir: string) {
-    const { revision, plugins } = this.readPlugins(workspaceId(stateDir))
-    return { revision, plugins: plugins.filter(row => row.enabled) }
-  }
-  plugins(id: string, revision?: number): PluginView {
-    const { scan } = this.pluginProject(id)
-    const history = this.db.prepare('SELECT revision, savedAt FROM plugin_version WHERE project=? ORDER BY revision DESC').all(id)
-      .map(row => ({ revision: Number(row.revision), savedAt: String(row.savedAt) }))
-    history.push({ revision: 0, savedAt: '' })
-    return { local: !!scan, history, revision: history[0]!.revision, plugins: this.readPlugins(id, revision ?? history[0]!.revision).plugins }
-  }
-  savePlugins(id: string, base: number, draft: unknown) {
-    this.pluginProject(id)
-    const plugins = pluginList.parse(draft)
-    const value = JSON.stringify(plugins)
-    if (value.length > 1000000) throw new Error('Plugin list exceeds 1000000 characters')
-    // Compare and append in one SQLite statement, including writes by other profiles.
-    const result = this.db.prepare(`INSERT INTO plugin_version(project,revision,savedAt,value)
-      SELECT ?,?,?,? WHERE COALESCE((SELECT MAX(revision) FROM plugin_version WHERE project=?),0)=?`)
-      .run(id, base + 1, new Date().toISOString(), value, id, base)
-    if (!result.changes) throw new PluginConflict('Plugins changed. Reload before saving.')
-    return this.plugins(id)
-  }
   private readonly projects = new Set<Registration>()
   private readonly tokens = new Map<string, Candidate>()
   private scanning?: Promise<Scan>
@@ -86,9 +37,9 @@ export class SkillLibrary implements SkillManagerService {
     this.home = realpathSync(home)
     this.db = new DatabaseSync(join(this.root, 'registry.sqlite'))
     this.db.exec(`PRAGMA busy_timeout=5000;
-      CREATE TABLE IF NOT EXISTS plugin_version (
-        project TEXT NOT NULL, revision INTEGER NOT NULL, savedAt TEXT NOT NULL, value TEXT NOT NULL,
-        PRIMARY KEY(project,revision));
+      CREATE TABLE IF NOT EXISTS skill_collection (
+        workspace TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, revision INTEGER NOT NULL,
+        members TEXT NOT NULL, PRIMARY KEY(workspace,name));
       CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY, generation INTEGER NOT NULL, entries TEXT NOT NULL);
       INSERT OR IGNORE INTO catalog VALUES (1,0,'[]');`)
     // A different Harness profile using this DSH_HOME can change the same library.
@@ -147,14 +98,55 @@ export class SkillLibrary implements SkillManagerService {
   list(): Library {
     const workspaces = this.spaces()
     const { entries, generation } = this.catalog()
-    const pluginProjects = [...this.pluginProjects].map(([id, { title, workspacePath }]) =>
-      ({ id, title, workspace: workspacePath ? workspaceId(workspacePath) : undefined }))
-    return { generation, workspaces, pluginProjects, entries: entries.filter(e => !e.workspace || workspaces.some(w => w.id === e.workspace)) }
+    const collections = this.collections().filter(c => !c.workspace || workspaces.some(w => w.id === c.workspace))
+    return { generation, workspaces, collections, entries: entries.filter(e => !e.workspace || workspaces.some(w => w.id === e.workspace)) }
+  }
+  private collections(): Collection[] {
+    return this.db.prepare('SELECT * FROM skill_collection ORDER BY workspace,name').all().map(row => ({
+      name: String(row.name), title: String(row.title), workspace: String(row.workspace),
+      revision: Number(row.revision), members: JSON.parse(String(row.members)) as SkillRef[],
+    }))
+  }
+  queryCollections(workspace: string) {
+    this.checkWorkspace(workspace)
+    return this.collections().filter(c => !c.workspace || c.workspace === workspace)
+      .map(({ name, title, revision, members, workspace }) => ({
+        reference: (workspace ? 'project:' : 'global:') + name, title, revision, members,
+      }))
+  }
+  private changeCollection(generation: number, action: CollectionChange) {
+    const { workspace, name } = collectionChange.parse(action)
+    this.checkWorkspace(workspace)
+    if (action.kind === 'save-collection') {
+      // A collection never grants access. Store identities, never resolve an unrelated namesake.
+      const available = new Map(this.selection(workspace).map(s => [s.id, s]))
+      const entries = this.catalog().entries
+      for (const member of action.members) {
+        const entry = entries.find(e => e.id === member.id)
+        if (!entry || entry.deleted || !available.has(member.id)) throw new Error('Skill is not visible in this scope')
+        if (member.revision !== undefined) version(entry, member.revision)
+      }
+    }
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      if (!this.db.prepare('UPDATE catalog SET generation=generation+1 WHERE id=1 AND generation=?').run(generation).changes)
+        throw new LibraryConflict('Library changed. Refresh and retry.')
+      if (action.kind === 'save-collection') {
+        this.db.prepare(`INSERT INTO skill_collection(workspace,name,title,revision,members) VALUES (?,?,?,1,?)
+          ON CONFLICT(workspace,name) DO UPDATE SET title=excluded.title,members=excluded.members,revision=revision+1`)
+          .run(workspace, name, action.title.trim(), JSON.stringify(action.members))
+      } else if (!this.db.prepare('DELETE FROM skill_collection WHERE workspace=? AND name=?').run(workspace, name).changes) {
+        throw new Error('Unknown collection')
+      }
+      this.db.exec('COMMIT')
+    } catch (err) { this.db.exec('ROLLBACK'); throw err }
+    this.notify()
+    return this.list()
   }
   private commit(state: Catalog) {
     const result = this.db.prepare('UPDATE catalog SET generation=generation+1,entries=? WHERE id=1 AND generation=?')
       .run(JSON.stringify(state.entries), state.generation)
-    if (!result.changes) throw new Error('Library changed. Refresh and retry.')
+    if (!result.changes) throw new LibraryConflict('Library changed. Refresh and retry.')
     this.notify()
   }
   discover(scope: string): Promise<Scan> {
@@ -190,7 +182,8 @@ export class SkillLibrary implements SkillManagerService {
   private directory(entry: Entry, rev: Revision) { return join(this.root, 'packages', entry.id, rev.folder) }
   async change(generation: number, action: Mutation): Promise<Library> {
     const state = this.catalog()
-    if (generation !== state.generation) throw new Error('Library changed. Refresh and retry.')
+    if (generation !== state.generation) throw new LibraryConflict('Library changed. Refresh and retry.')
+    if (action.kind === 'save-collection' || action.kind === 'delete-collection') return this.changeCollection(generation, action)
     if (action.kind === 'adopt') {
       const candidate = this.tokens.get(action.token)
       if (!candidate) throw new Error('Scan expired. Scan again.')
@@ -263,10 +256,7 @@ export class SkillLibrary implements SkillManagerService {
   /** Private entries shadow globals. Disabled entries deliberately mask the native filesystem provider too. */
   selection(workspace: string) {
     const entries = this.catalog().entries
-    const winners = new Map(entries.filter(entry => !entry.workspace).map(entry => [entry.name, entry]))
-    if (workspace) for (const entry of entries) if (entry.workspace === workspace && (!entry.deleted || !winners.has(entry.name)))
-      winners.set(entry.name, entry)
-    return [...winners.values()].map(entry => {
+    return selectedEntries(entries, workspace).map(entry => {
       const { enabled, revision } = effective(entry, workspace)
       const metadata = version(entry, revision)
       return { id: entry.id, name: entry.name, enabled, revision, metadata, directory: this.directory(entry, metadata) }

@@ -7,7 +7,6 @@ import { environmentLines, type Variable } from './execution-environment.ts'
 import { promptsNotice } from './notices.ts'
 import type { Sessions } from './sessions.ts'
 import type { Store } from './store.ts'
-import type { ActivePlugins } from '../../packages/dsh-skill-manager/src/stages.ts'
 import { WorkflowStages } from './stages.ts'
 import { Versions } from './versions.ts'
 import { KV } from '../kv.ts'
@@ -164,8 +163,8 @@ export class Prompts {
   readonly stages: WorkflowStages
   private readonly versions: Versions<PromptVersion>
   constructor(private readonly store: Store, private readonly maxChars: () => number, private readonly environment: () => Variable[] | undefined,
-    private readonly feishu: () => boolean, private readonly local = false, plugins?: () => ActivePlugins | undefined) {
-    this.stages = new WorkflowStages(store, maxChars, plugins)
+    private readonly feishu: () => boolean, private readonly local = false) {
+    this.stages = new WorkflowStages(store, maxChars)
     this.versions = new Versions(store, KV.prompts.revision, KV.prompts.version)
   }
   /** A role's prompt; the main Session's Policy section follows the settings as they are now, at each model request. */

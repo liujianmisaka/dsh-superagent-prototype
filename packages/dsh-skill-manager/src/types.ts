@@ -1,6 +1,4 @@
 /** Public v1 contracts. Paths are supplied by the host, never by browser mutation requests. */
-import type { PluginProject, ActivePlugins } from './stages.ts'
-export type { PluginProject, Plugin, PluginList, PluginView } from './stages.ts'
 export interface Workspace { id: string; title: string; path: string }
 export interface Registration {
   title: string; path: string; stateDir?: string
@@ -23,8 +21,18 @@ export interface Entry {
   id: string; name: string; workspace: string; deleted: boolean; enabled: boolean; current: number; history: Revision[]
   policies: Record<string, Policy>
 }
-export interface Library { pluginProjects: { id: string; title: string; workspace?: string }[]; generation: number; workspaces: Workspace[]; entries: Entry[] }
+export interface Collection {
+  workspace: string; name: string; title: string; revision: number; members: SkillRef[]
+}
+export interface CollectionSummary {
+  reference: string; title: string; revision: number; members: SkillRef[]
+}
+export interface Library { collections: Collection[]; generation: number; workspaces: Workspace[]; entries: Entry[] }
+export type CollectionChange =
+  | ({ kind: 'save-collection' } & Omit<Collection, 'revision'>)
+  | { kind: 'delete-collection'; workspace: string; name: string }
 export type Mutation =
+  | CollectionChange
   | { kind: 'adopt'; token: string; global: boolean }
   | { kind: 'configure'; id: string; workspace: string; mode: Mode; pin: number | null }
   | { kind: 'delete' | 'restore'; id: string }
@@ -37,8 +45,7 @@ export interface SkillRef { id: string; revision?: number }
 export interface LockedSkill { id: string; revision: number; name: string; hash: string; workspace: string }
 export interface ManagedSkill extends LockedSkill { directory: string; content: string; metadata: Revision }
 export interface SkillManagerService {
-  activePlugins(stateDir: string): ActivePlugins
-  registerPluginProject(project: PluginProject): () => void
+  queryCollections(workspace: string): CollectionSummary[]
   registerWorkspace(workspace: Registration): () => void
   discover(scope: string): Promise<Scan>
   list(): Library
@@ -54,4 +61,12 @@ export function effective(entry: Entry, workspace: string) {
   const enabled = policy && policy.mode !== 'inherit' ? policy.mode === 'on' : entry.enabled
   const revision = policy?.pin ?? entry.current
   return { enabled: !entry.deleted && enabled, revision }
+}
+
+/** Project entries mask same-name globals even when disabled. */
+export function selectedEntries(entries: Entry[], workspace: string) {
+  const winners = new Map(entries.filter(entry => !entry.workspace).map(entry => [entry.name, entry]))
+  if (workspace) for (const entry of entries) if (entry.workspace === workspace && (!entry.deleted || !winners.has(entry.name)))
+    winners.set(entry.name, entry)
+  return [...winners.values()]
 }

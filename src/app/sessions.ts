@@ -45,7 +45,7 @@ export interface SessionsHost {
  * What Sessions registered for an agent it decorated: the releases of its prompt section, tools and skill scope, the scope
  * its skills are registered in, and the skills of one prompt revision; for a worker's subagent, only its tool limits.
  */
-interface SessionBinding { workflow?: WorkflowBinding; disposers: (() => void)[]; scope?: Context; skills?: { revision: number; stageRevision: number; pluginRevision: number | null; dispose: () => void }; subagent?: true }
+interface SessionBinding { workflow?: WorkflowBinding; disposers: (() => void)[]; scope?: Context; skills?: { revision: number; stageRevision: number; dispose: () => void }; subagent?: true }
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
@@ -346,12 +346,12 @@ export class Sessions {
       const disposers = binding.workflow.skills.map(({ name, content }) => scope.skills.register({
         name: SKILL_PREFIX + name, description: content.replace(/\s+/g, ' ').slice(0, 160), content, source: 'runtime',
       }))
-      binding.skills = { revision: binding.workflow.promptRevision, stageRevision: -1, pluginRevision: null, dispose: () => disposers.forEach(dispose => dispose()) }
+      binding.skills = { revision: binding.workflow.promptRevision, stageRevision: -1, dispose: () => disposers.forEach(dispose => dispose()) }
       return
     }
     const registry = this.host.prompts.stages
     const stages = registry.current()
-    if (previous?.revision === version.revision && previous.stageRevision === stages.revision && previous.pluginRevision === stages.pluginRevision) return
+    if (previous?.revision === version.revision && previous.stageRevision === stages.revision) return
     previous?.dispose()
     const disposers: (() => void)[] = []
     for (const [name, content] of this.host.prompts.skills(version.config)) {
@@ -365,7 +365,7 @@ export class Sessions {
       const description = entry.content.replace(/\s+/g, ' ').slice(0, 160)
       disposers.push(scope.skills.register({ name: SKILL_PREFIX + entry.name, description, content: entry.content, source: 'runtime' }))
     }
-    binding.skills = { revision: version.revision, stageRevision: stages.revision, pluginRevision: stages.pluginRevision, dispose: () => { disposers.forEach(dispose => dispose()) } }
+    binding.skills = { revision: version.revision, stageRevision: stages.revision, dispose: () => { disposers.forEach(dispose => dispose()) } }
   }
   /** Return the current prompt version, updating the agent's skills and recording the revision in Store when bound to a model request. */
   private promptFor(agent: Agent, bind: boolean): PromptVersion {

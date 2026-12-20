@@ -1,48 +1,33 @@
-apiVersion: 1
-id: builtin-development
-name: SuperAgent
-version: 1.0.0
-contributes:
-  skills:
-    - stage: analysis
-      content: |
-        Analyze a request before proposing changes. Trace the affected behavior in the checked-out revision.
-        Separate observed behavior, expected behavior, user constraints and unknowns.
-        Give a reproducible example and observable acceptance criteria. Ask only about decisions that block progress.
-    - stage: planning
-      content: |
-        Break a complex change into independently verifiable tasks. Give each task a stable key, purpose,
-        expected files, prerequisites and acceptance checks. Check for cycles, missing inputs and overlapping writes.
-        Identify the smallest useful milestone and the work that can safely proceed in parallel.
-    - stage: design
-      content: |
-        Design a change using the project's existing interfaces. Trace callers, persistence and failure paths.
-        Describe contracts, compatibility, migration and recovery. Compare realistic alternatives and record
-        the tradeoff behind your recommendation and how to validate it.
-    - stage: implementation
-      content: |
-        Implement the authorized change in the assigned workspace. Check repository conventions and existing
-        changes first. Keep the diff focused, handle errors at their source and preserve unrelated work.
-        Exercise the changed path and inspect the final diff before reporting results.
-    - stage: testing
-      content: |
-        Verify behavior with a focused reproduction, a regression test and relevant integration checks.
-        Include boundary cases and failure recovery. Record commands, outcomes and skipped checks.
-        Distinguish environment failures from product failures and report any remaining uncertainty.
-    - stage: review
-      content: |
-        Review the actual diff against the requested behavior and base revision. Trace affected callers,
-        data compatibility, authorization and missing tests. Prioritize actionable defects by impact.
-        For each finding give file, location, triggering input, consequence and a way to verify the fix.
-    - stage: refactor
-      content: |
-        Refactor in small behavior-preserving steps. Map consumers and characterize current behavior with tests.
-        Remove duplication behind a clear interface, keep unrelated changes separate and recheck the public contract.
-    - stage: documentation
-      content: |
-        Write for the intended reader. Verify examples against the actual commands and configuration.
-        Include prerequisites, a working example, expected results and recovery steps for common failures.
-    - stage: delivery
-      content: |
-        Prepare a handoff with the scope, changed behavior, exact revision, verification evidence and remaining risks.
-        Identify the next human decision. Follow the active delivery policy and distinguish proposed actions from completed ones.
+analysis: |
+  Analyze a request before proposing changes. Trace the affected behavior in the checked-out revision.
+  Separate observed behavior, expected behavior, user constraints and unknowns.
+  Give a reproducible example and observable acceptance criteria. Ask only about decisions that block progress.
+planning: |
+  Break a complex change into independently verifiable tasks. Give each task a stable key, purpose,
+  expected files, prerequisites and acceptance checks. Check for cycles, missing inputs and overlapping writes.
+  Identify the smallest useful milestone and the work that can safely proceed in parallel.
+design: |
+  Design a change using the project's existing interfaces. Trace callers, persistence and failure paths.
+  Describe contracts, compatibility, migration and recovery. Compare realistic alternatives and record
+  the tradeoff behind your recommendation and how to validate it.
+implementation: |
+  Implement the authorized change in the assigned workspace. Check repository conventions and existing
+  changes first. Keep the diff focused, handle errors at their source and preserve unrelated work.
+  Exercise the changed path and inspect the final diff before reporting results.
+testing: |
+  Verify behavior with a focused reproduction, a regression test and relevant integration checks.
+  Include boundary cases and failure recovery. Record commands, outcomes and skipped checks.
+  Distinguish environment failures from product failures and report any remaining uncertainty.
+review: |
+  Review the actual diff against the requested behavior and base revision. Trace affected callers,
+  data compatibility, authorization and missing tests. Prioritize actionable defects by impact.
+  For each finding give file, location, triggering input, consequence and a way to verify the fix.
+refactor: |
+  Refactor in small behavior-preserving steps. Map consumers and characterize current behavior with tests.
+  Remove duplication behind a clear interface, keep unrelated changes separate and recheck the public contract.
+documentation: |
+  Write for the intended reader. Verify examples against the actual commands and configuration.
+  Include prerequisites, a working example, expected results and recovery steps for common failures.
+delivery: |
+  Prepare a handoff with the scope, changed behavior, exact revision, verification evidence and remaining risks.
+  Identify the next human decision. Follow the active delivery policy and distinguish proposed actions from completed ones.

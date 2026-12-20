@@ -102,7 +102,7 @@ function Workflow({ issue }: { issue: Issue }) {
           <pre className="dt-event-text dt-mono">{run.definition.sources.join('\n')}</pre></details>
         {run.definition.warnings.map(line => <p key={line} className="dt-error">{line}</p>)}
         {run.definition.roles.map(r => <div key={r.id} className="dt-mono">{r.id} · {r.access} · {[
-          ...r.skills, ...r.locked?.map(s => s.name + '@' + s.revision) ?? [],
+          ...r.skills, ...r.collections ?? [], ...r.locked?.map(s => s.name + '@' + s.revision) ?? [],
         ].join(' + ')}</div>)}
       </>}
       {run.state === 'approval' && (run.definition && !gate?.graph ? <>
@@ -123,6 +123,8 @@ function Workflow({ issue }: { issue: Issue }) {
         </div>
         <div className="dt-mono">{node.id} {node.dependsOn.length > 0 && '← ' + node.dependsOn.join(', ')} · {node.role} · {node.contract} · {node.writes.join(', ') || t('workflow.reads')}</div>
         {!!node.moduleSkills?.length && <div className="dt-hint">{t('stageSkill.stages')} · {node.moduleSkills.map(s => t(`stageSkill.${s}`)).join(' + ')}</div>}
+        {!!node.moduleCollections?.length && <div className="dt-hint">{t('stageSkill.collections')} · {node.moduleCollections.join(' + ')}
+          {' · '}{node.moduleLocked?.map(s => s.name + '@' + s.revision).join(' + ')}</div>}
         {node.graph && <div className="dt-hint">{node.graph.instructions} · ≤ {node.graph.maxTasks} · {node.graph.allowRoles.join(', ')} · {node.graph.writes.join(', ') || t('workflow.reads')}</div>}
         {node.acceptance.length > 0 && !node.graph && <div className="dt-hint">{node.acceptance.join(' · ')}</div>}
         {node.error && <p className="dt-error">{node.error}</p>}

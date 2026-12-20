@@ -22,9 +22,9 @@ See [Windows and local issue setup](docs/local-issues.md) for the PowerShell lau
 
 [Skill Manager](packages/dsh-skill-manager/README.md) adds a separate Harness sidebar entry for discovering, copying and versioning Codex, Claude Code, Antigravity and other local skills. It runs with or without SuperAgent. New Windows profiles include it. Existing profiles can opt in with `./scripts/dsh-superagent.ps1 install-skills -MultiProject` before restarting. Omit `-MultiProject` for a single repository.
 
-## Project skills and declarative plugins
+## Project skills and collections
 
-Open **Superagent → Workflows → Stage skills** to customize the nine stages. Bind skills to roles and modules in the template editor. Use **Skill Manager → Declarative plugins** to import, enable and version project plugins. See the [project skills guide](docs/project-skills.md) for the v1 format and examples.
+Open **Superagent → Workflows → Stage skills** to customize the nine stages. Use **Skill Manager → Collections** to group managed skills globally or per project. Bind collections to roles and modules in the workflow editor. See the [project skills guide](docs/project-skills.md) for examples.
 
 ## GitHub setup
 

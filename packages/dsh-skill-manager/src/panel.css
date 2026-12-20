@@ -33,7 +33,6 @@
 .sm-root .sm-bar { position:sticky; top:0; z-index:1; background:var(--dsw-alias-bg-layer-2); box-shadow:0 4px 18px #0001; }
 .sm-root .sm-rev { padding:12px 0; border-top:1px solid var(--dsw-alias-border-l3,#8885); }
 
-.sm-plugins { display:grid; gap:14px; border:0; min-width:0; padding:0; margin:12px 0; }
-.sm-plugins textarea { color:inherit; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l3,#8885); border-radius:9px; font:13px/1.6 monospace; width:100%; resize:vertical; padding:12px; margin:10px 0; }
-.sm-plugins .sm-card { min-width:0; overflow-wrap:anywhere; }
-.sm-plugins h2 { margin-bottom:8px; }
+.sm-collection { display:grid; gap:12px; min-width:0; margin-inline:0; }
+.sm-collection .sm-rev { padding:8px 0 0; }
+.sm-collection label { overflow-wrap:anywhere; }

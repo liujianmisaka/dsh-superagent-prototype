@@ -178,3 +178,35 @@ it('uses the real Harness registry to mask native skills, invalidate the cache a
     await scope.dispose()
   }
 })
+
+it('keeps collection membership by skill identity, scope and revision across updates and restarts', async () => {
+  skill(join(root, '.agents/skills'), 'shared')
+  skill(join(path, '.agents/skills'), 'local')
+  const shared = (await adopt((await library.discover('')).items[0]!)).entries[0]!
+  const local = (await adopt((await library.discover(a)).items[0]!)).entries[1]!
+  const group = { kind: 'save-collection', workspace: '', name: 'checks', title: 'Checks', members: [{ id: shared.id }] } as const
+  const save = (workspace: string, ...ids: string[]) => change({ ...group, workspace, members: ids.map(id => ({ id })) })
+  await expect(save('', local.id)).rejects.toThrow(/visible/)
+  await expect(save(b, local.id)).rejects.toThrow(/visible/)
+  await expect(save(a, shared.id, shared.id)).rejects.toThrow(/Duplicate/)
+  await expect(save(a)).rejects.toThrow()
+  await expect(change({ ...group, members: [{ id: shared.id, revision: 9 }] })).rejects.toThrow(/revision/)
+  await save('', shared.id)
+  const state = await save(a, shared.id, local.id)
+  expect(library.queryCollections(b).map(c => c.reference)).toEqual(['global:checks'])
+  expect(library.queryCollections(a).map(c => c.reference)).toEqual(['global:checks', 'project:checks'])
+  expect(library.querySkills(a).some(s => s.enabled)).toBe(false)
+  await change({ ...group, workspace: a, title: 'Updated', members: [{ id: local.id, revision: 1 }] })
+  const remove = { kind: 'delete-collection', workspace: a, name: 'checks' } as const
+  await expect(library.change(state.generation, remove)).rejects.toThrow(/changed/)
+  library.close()
+  open()
+  expect(library.queryCollections(a)[1]).toEqual({ reference: 'project:checks', title: 'Updated', revision: 2,
+    members: [{ id: local.id, revision: 1 }] })
+  await change(remove)
+  expect(library.queryCollections(a)).toEqual(library.queryCollections(''))
+  const current = library.list()
+  expect(current.entries).toHaveLength(2)
+  await expect(change(remove)).rejects.toThrow(/Unknown/)
+  expect(library.list().generation).toBe(current.generation)
+})

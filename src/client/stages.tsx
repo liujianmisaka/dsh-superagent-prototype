@@ -12,27 +12,37 @@ import { Hint, LoadState } from './widgets.tsx'
 type View = ApiResponse<'GET workflows/stages'>
 
 /** Single-resource shortcut. Multi-document sources stay in the text editor. */
-export function StageBindings({ source, edit, disabled }: { source: string; edit(value: string): void; disabled: boolean }) {
+export function StageBindings({ source, edit, disabled, collections }: { source: string; edit(value: string): void; disabled: boolean
+  collections: ApiResponse<'GET workflows'>['collections'] }) {
   const { t } = usePanel()
   const resource = useMemo(() => {
     try {
       const doc = parseDocument(source, { prettyErrors: false })
       if (doc.errors.length || doc.warnings.length || !['Role', 'Module'].includes(String(doc.get('kind')))) return
-      const skills = doc.toJS({ maxAliasCount: 0 }).skills ?? []
-      if (Array.isArray(skills) && skills.every(s => STAGES.includes(s))) return { doc, skills }
+      const { skills = [], collections: refs = [] } = doc.toJS({ maxAliasCount: 0 })
+      if (Array.isArray(skills) && skills.every(s => STAGES.includes(s)) && Array.isArray(refs) && refs.every(r => typeof r === 'string'))
+        return { doc, skills, refs }
     } catch { /* The editor can contain an incomplete draft. */ }
   }, [source])
   if (!resource) return null
-  const { doc, skills } = resource
+  const { doc, skills, refs } = resource
+  const toggle = (field: 'skills' | 'collections', current: string[], value: string) => {
+    doc.set(field, current.includes(value) ? current.filter(s => s !== value) : [...current, value])
+    edit(source.trimStart().startsWith('{') ? JSON.stringify(doc.toJS(), null, 2) : doc.toString())
+  }
+  const choices = [...new Set([...collections.map(c => c.reference), ...refs])]
   return <fieldset disabled={disabled} className="dt-fieldset dt-card">
     <strong>{t('stageSkill.bind')}</strong>
     <Hint>{t('stageSkill.bindingHint')}</Hint>
     <div className="dt-filters">{STAGES.map(stage =>
-      <label key={stage}><input type="checkbox" checked={skills.includes(stage)} onChange={e => {
-        const next = e.target.checked ? [...skills, stage] : skills.filter((s: string) => s !== stage)
-        doc.set('skills', next)
-        edit(source.trimStart().startsWith('{') ? JSON.stringify(doc.toJS(), null, 2) : doc.toString())
-      }} /> {t(`stageSkill.${stage}`)}</label>)}</div>
+      <label key={stage}><input type="checkbox" checked={skills.includes(stage)} onChange={() => toggle('skills', skills, stage)} /> {t(`stageSkill.${stage}`)}</label>)}</div>
+    <strong>{t('stageSkill.collections')}</strong>
+    {!choices.length && <Hint>{t('stageSkill.noCollections')}</Hint>}
+    <div className="dt-filters">{choices.map(ref => {
+      const group = collections.find(c => c.reference === ref)
+      return <label key={ref}><input type="checkbox" checked={refs.includes(ref)}
+        onChange={() => toggle('collections', refs, ref)} /> {group ? group.title + ' · ' : '× '}{ref}</label>
+    })}</div>
   </fieldset>
 }
 
@@ -58,7 +68,7 @@ function Editor({ initial, onSaved }: { initial: View; onSaved?(): Promise<void>
   const [error, setError] = useState('')
   const dirty = JSON.stringify(draft) !== JSON.stringify(view.overrides)
   const invalid = Object.values(draft).some(value => !value.content.trim())
-  const skills = resolveSkills(view.defaults, { overrides: draft, plugins: view.plugins }, view.teamNames)
+  const skills = resolveSkills(view.defaults, draft, view.teamNames)
   const entry = skills.find(item => item.stage === stage)!
   const override = draft[stage]
   const run = async (operation: () => Promise<void>) => {
@@ -89,7 +99,7 @@ function Editor({ initial, onSaved }: { initial: View; onSaved?(): Promise<void>
   </label>
   return <fieldset disabled={busy} className="dt-fieldset dt-form">
     <h3>{t('stageSkill.stages')}</h3>
-    <Hint>{t('stageSkill.location')} {view.pluginRevision === null ? t('stageSkill.disconnected') : ' · r' + view.pluginRevision}</Hint>
+    <Hint>{t('stageSkill.location')}</Hint>
     <Hint>{t('stageSkill.setup')}</Hint>
     <div className="dt-card">
       {picker}
@@ -101,7 +111,7 @@ function Editor({ initial, onSaved }: { initial: View; onSaved?(): Promise<void>
       </label>}
       <div className="dt-toolbar"><strong className="dt-row-main">{t('stageSkill.preview')}</strong>
         {entry.sources.map(source => <Tag key={source}>{source === 'project' ? t('stageSkill.project')
-          : source === view.defaults.id ? t('stageSkill.builtin') : source}</Tag>)}
+          : t('stageSkill.builtin')}</Tag>)}
       </div>
       <code className="dt-mono">dsh-superagent-{entry.name}</code>
       <pre className="dt-event-text dt-mono">{entry.content}</pre>

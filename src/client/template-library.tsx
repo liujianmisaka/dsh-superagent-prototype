@@ -79,6 +79,16 @@ export function TemplatePage() {
       {!data.connected && <p className="dt-hint">{zh ? '未连接技能管理插件，可用内置阶段技能。' : 'Skill Manager disconnected. Stage skills are available.'}</p>}
       {data.skills.map(skill => <div key={skill.id} className="dt-mono">{skill.name} · r{skill.revision} · {skill.enabled ? '✓' : '×'} · {json({ skill: skill.name, revision: skill.revision })}</div>)}
     </details>
+    <details>
+      <summary>{zh ? '技能集合' : 'Skill collections'} · {data.collections.length}</summary>
+      {data.collections.map(c => <div key={c.reference} className="dt-mono">{c.title} · {c.reference} · r{c.revision} · {
+        c.members.map(m => {
+          const skill = data.skills.find(s => s.id === m.id)
+          return skill ? skill.name + '@' + (m.revision ?? skill.revision) + (skill.enabled ? '' : ' ×') : '× ' + m.id
+        }).join(' + ')
+      }</div>)}
+      <p className="dt-hint">{zh ? '在技能管理中维护集合。角色和模块可通过 collections 字段绑定。' : 'Edit collections in Skill Manager. Bind them with collections on roles and modules.'}</p>
+    </details>
     <div className="dt-filters">
       <strong>{zh ? '配置编辑器' : 'Resource editor'}</strong>
       <select className="dt-select" aria-label={zh ? '发布范围' : 'Publish scope'} value={scope} disabled={busy} onChange={e => { setScope(e.target.value as typeof scope); show(undefined); say('') }}>
@@ -89,7 +99,7 @@ export function TemplatePage() {
     </div>
     <p className="dt-hint">{zh ? '支持 YAML 多文档或 JSON 数组。同范围、同类型和 ID 再次发布会创建新修订。全局发布影响其他项目。' :
       'Use multiple YAML documents or a JSON array. Publishing the same ID and kind creates a revision. Global changes affect other projects.'}</p>
-    <StageBindings source={source} edit={edit} disabled={busy} />
+    <StageBindings collections={data.collections.filter(c => scope === 'project' || c.reference.startsWith('global:'))} source={source} edit={edit} disabled={busy} />
     <textarea className="dt-textarea dt-mono" rows={16} aria-label="YAML / JSON" disabled={busy} value={source} onChange={e => edit(e.target.value)} />
     <details><summary>{zh ? '模拟输入 · 可选 JSON' : 'Simulation fixtures · optional JSON'}</summary>
       <p className="dt-hint">{zh ? '以步骤 ID 为键提供示例输出。动态步骤使用 {"build":{"tasks":[...]}}，留空时只展示拆解位置。' :

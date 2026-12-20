@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { builtins, compile, lookup, parseResources, referenceOf, simulate, type Compiled, type ResourceVersion } from '../workflow-template.ts'
-import type { SkillManagerService } from '../../packages/dsh-skill-manager/src/types.ts'
+import type { LockedSkill, SkillManagerService } from '../../packages/dsh-skill-manager/src/types.ts'
 import { sameDirectory } from '../infra/environment.ts'
 import { IssueConflict } from './issues.ts'
 
@@ -20,6 +20,19 @@ export interface WorkflowDraft {
 
 /** Validation errors are safe for the editor to display. */
 export class TemplateError extends Error {}
+
+/** A worker can load only one revision of a given skill name. */
+export function mergeSkills(...groups: (LockedSkill[] | undefined)[]) {
+  const unique = new Map<string, LockedSkill>()
+  for (const group of groups) for (const skill of group ?? []) {
+    const previous = unique.get(skill.name)
+    if (previous && (previous.id !== skill.id || previous.revision !== skill.revision || previous.hash !== skill.hash))
+      throw new TemplateError('Conflicting skill revisions: ' + skill.name)
+    unique.set(skill.name, skill)
+  }
+  if (unique.size > 64) throw new TemplateError('More than 64 managed skills for one worker')
+  return [...unique.values()]
+}
 
 function history(db: DatabaseSync, scope: Space) {
   return db.prepare('SELECT revision,value FROM workflow_resource WHERE scope=? ORDER BY rowid DESC').all(scope)
@@ -39,7 +52,7 @@ const latest = (resources: ResourceVersion[]) => {
 export class TemplateLibrary {
   constructor(private readonly project: DatabaseSync, private readonly global: DatabaseSync,
     private readonly repository: string, private readonly manager: () => SkillManagerService | undefined,
-    private readonly stageGeneration: () => string = () => '0.-1') {
+    private readonly stageGeneration: () => number = () => 0) {
     for (const db of new Set([project, global])) db.exec(`CREATE TABLE IF NOT EXISTS workflow_resource(
       scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY(scope,kind,id,revision))`)
@@ -89,7 +102,8 @@ export class TemplateLibrary {
     const catalog = service?.list()
     const workspace = catalog?.workspaces.find(w => sameDirectory(w.path, this.repository))?.id
     const skills = service && workspace ? service.querySkills(workspace) : []
-    return { service, workspace, skills }
+    const collections = service && workspace ? service.queryCollections(workspace) : []
+    return { service, workspace, skills, collections }
   }
   generation() {
     const count = (db: DatabaseSync, scope: Space) => db.prepare('SELECT max(rowid) AS n FROM workflow_resource WHERE scope=?').get(scope)!.n ?? 0
@@ -105,40 +119,76 @@ export class TemplateLibrary {
       ? [{ reference: referenceOf(v), name: v.resource.name ?? v.resource.id, scope: v.scope }] : []) }
   }
   view() {
-    const { workspace, skills } = this.skills()
-    return { ...this.options(), resources: this.rows(), connected: !!workspace, skills }
+    const { workspace, skills, collections } = this.skills()
+    return { ...this.options(), resources: this.rows(), connected: !!workspace, skills, collections }
   }
   check(generation: string) {
     if (this.generation() !== generation) throw new IssueConflict('Templates or skills changed. Refresh before continuing.')
   }
-  private async resolveRoles(roles: Compiled['roles'], warnings: string[]) {
-    const { service, workspace, skills } = this.skills()
-    for (const role of roles) {
-      role.locked = []
-      for (const binding of role.managed) {
-        const entry = skills.find(s => s.name === binding.skill || s.id === binding.skill)
-        if (!entry?.enabled || !service || !workspace || binding.revision && !entry.versions.includes(binding.revision)) {
-          const reason = 'Missing or disabled skill: ' + role.id + ' / ' + binding.skill
-          if (!binding.optional) throw new TemplateError(reason)
-          warnings.push(reason)
-          continue
+  /** Cache immutable package checks for this generation only, including repeated nested modules. */
+  private resolver(scope: Space) {
+    const { service, workspace, skills, collections } = this.skills()
+    const cache = new Map<string, LockedSkill>()
+    async function lock(key: string, revision?: number, exact = false) {
+      const entry = skills.find(s => s.id === key) ?? (!exact && skills.find(s => s.name === key))
+      if (!entry || !entry.enabled || !service || !workspace || revision && !entry.versions.includes(revision)) return
+      const version = revision ?? entry.revision
+      const cacheKey = entry.id + '@' + version
+      if (!cache.has(cacheKey)) {
+        const [skill] = await service.resolve(workspace, [{ id: entry.id, revision: version }])
+        if (!skill?.metadata.modelInvocable) throw new TemplateError('Skill forbids model invocation: ' + entry.name)
+        cache.set(cacheKey, { id: skill.id, name: skill.name, revision: skill.revision, hash: skill.hash, workspace })
+      }
+      return cache.get(cacheKey)
+    }
+    async function expand(refs: string[]) {
+      const locked: LockedSkill[] = []
+      for (const ref of refs) {
+        const collection = collections.find(c => c.reference === ref)
+        if (!collection || (scope === 'global' && ref.startsWith('project:')))
+          throw new TemplateError('Skill collection unavailable in this scope: ' + ref)
+        for (const member of collection.members) {
+          const skill = await lock(member.id, member.revision, true)
+          if (!skill) throw new TemplateError('Missing or disabled skill in ' + ref + ': ' + member.id)
+          locked.push(skill)
         }
-        const [skill] = await service.resolve(workspace, [{ id: entry.id, revision: binding.revision }])
-        if (!skill?.metadata.modelInvocable) throw new TemplateError('Skill forbids model invocation: ' + binding.skill)
-        const { id, revision, name, hash } = skill
-        if (role.locked.some(s => s.id === id)) throw new TemplateError('Duplicate managed skill: ' + name)
-        role.locked.push({ id, revision, name, hash, workspace })
+      }
+      return mergeSkills(locked)
+    }
+    async function roles(items: Compiled['roles'], warnings: string[]) {
+      for (const role of items) {
+        const direct: LockedSkill[] = []
+        for (const binding of role.managed) {
+          const skill = await lock(binding.skill, binding.revision)
+          if (!skill) {
+            const reason = 'Missing or disabled skill: ' + role.id + ' / ' + binding.skill
+            if (!binding.optional) throw new TemplateError(reason)
+            warnings.push(reason)
+          } else {
+            if (direct.some(s => s.id === skill.id)) throw new TemplateError('Duplicate managed skill: ' + skill.name)
+            direct.push(skill)
+          }
+        }
+        role.locked = mergeSkills(direct, await expand(role.collections))
       }
     }
-  }
-  private async resolve(plan: Compiled) {
-    await this.resolveRoles(plan.roles, plan.warnings)
-    return plan
+    async function resolve(plan: Compiled) {
+      await roles(plan.roles, plan.warnings)
+      for (const node of plan.nodes) {
+        if (!node.moduleCollections) continue
+        node.moduleLocked = await expand(node.moduleCollections)
+        // Check every allowed dynamic role now, before a graph can enter the approval queue.
+        for (const id of [node.role, ...node.graph?.allowRoles ?? []])
+          mergeSkills(plan.roles.find(r => r.id === id)?.locked, node.moduleLocked)
+      }
+      return plan
+    }
+    return { roles, resolve }
   }
   async prepare(reference: string, generation: string) {
     this.check(generation)
     try {
-      const plan = await this.resolve(compile(this.rows(), reference))
+      const plan = await this.resolver('project').resolve(compile(this.rows(), reference))
       this.check(generation)
       return plan
     } catch (error) { throw rejection(error) }
@@ -157,11 +207,12 @@ export class TemplateLibrary {
     const pending = [...additions, ...rows]
     const targets = additions.filter(r => r.resource.kind === 'Workflow').map(referenceOf)
     if (reference && !targets.length) targets.push(reference)
+    const resolver = this.resolver(scope)
     const plans: Compiled[] = []
-    for (const target of targets) plans.push(await this.resolve(compile(pending, target)))
+    for (const target of targets) plans.push(await resolver.resolve(compile(pending, target)))
     const warnings: string[] = []
     const standalone = additions.filter(v => !plans.some(plan => plan.sources.includes(v.resource.kind + ' ' + referenceOf(v))))
-    for (const { resource } of standalone) if (resource.kind === 'Role') await this.resolveRoles([resource], warnings)
+    for (const { resource } of standalone) if (resource.kind === 'Role') await resolver.roles([resource], warnings)
     // Validate module references, cycles and typed imports even when publishing a standalone module.
     for (const { resource, ...version } of standalone) if (resource.kind === 'Module') {
       const params = Object.entries(resource.inputs)
@@ -175,7 +226,8 @@ export class TemplateLibrary {
         steps: [...fixtures, { type: 'module', id: 'probe', uses: referenceOf({ ...version, resource }),
           input: Object.fromEntries(params.map(([key, contract], i) => [key, { from: 'input-' + i, contract }])) }] }))
       const compiled = compile([{ resource: probe!, scope: 'project', revision: 1 }, ...pending], 'project:validate-module@1')
-      await this.resolveRoles(compiled.roles, warnings)
+      await resolver.resolve(compiled)
+      warnings.push(...compiled.warnings)
     }
     if (kind === 'simulate' && !plans.length) throw new TemplateError('Simulation requires a workflow')
     this.check(generation)

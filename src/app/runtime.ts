@@ -39,7 +39,6 @@ import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { Passes } from './passes.ts'
-import { discoverPlugins } from './stages.ts'
 import { TemplateLibrary } from './template-library.ts'
 import { Workflows } from './workflows.ts'
 import { LocalIssues, bindLocalStore } from './issues.ts'
@@ -113,8 +112,7 @@ export class Runtime extends Service implements SourceHost {
         ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
       const feishu = () => setup.configured() && !!setup.deployment.feishu
       let skillManager: Context['skillManager'] | undefined
-      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository,
-        () => skillManager?.activePlugins(machine.stateDir))
+      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository)
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
@@ -192,25 +190,15 @@ export class Runtime extends Service implements SourceHost {
           scope: project ? masterId : undefined, engine, enabled: () => setup.configured() && !this.closing() && !!sources.instance('local')?.enabled,
           requestPass: () => passes.request(),
         })
-        const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager, () => {
-          const { revision, pluginRevision } = prompts.stages.current()
-          return revision + '.' + (pluginRevision ?? -1)
-        })
+        const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager,
+          () => prompts.stages.current().revision)
         this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request(), library)
         this.disposers.push(sources.register(this.issues.kind()))
       }
-      // Expose only this project's plugin stream. GitHub profiles do not support local Git scans.
       const path = machine.localRepository
       const registration = ctx.inject(['skillManager'], scope => {
         skillManager = scope.skillManager
         scope.effect(() => () => { skillManager = undefined })
-        scope.effect(() => scope.skillManager.registerPluginProject({
-          title: project?.name ?? path ?? 'SuperAgent', stateDir: machine.stateDir, workspacePath: path,
-          scan: path ? async () => {
-            if (!setup.configured()) throw new Error('Configure a local project before scanning')
-            return discoverPlugins(commands)
-          } : undefined,
-        }))
         if (!path) return
         scope.effect(() => scope.skillManager.registerWorkspace({
           lockedSkills: id => {

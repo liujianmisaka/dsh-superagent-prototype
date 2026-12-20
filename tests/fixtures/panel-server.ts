@@ -257,7 +257,7 @@ function initial(): PanelServer {
       accounts: { repository: 'acme/widgets', agent: 'agent-bot', feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
         name: 'Widgets Bot' } } },
     settings, revisions: { policy: 3, eval: 1, executor: 0 },
-    stages: { defaults: stageDefaults, revision: 0, pluginRevision: null, overrides: {}, history: [{ revision: 0, savedAt: '' }], plugins: [], teamNames: [] },
+    stages: { defaults: stageDefaults, revision: 0, overrides: {}, history: [{ revision: 0, savedAt: '' }], teamNames: [] },
     prompts: { masterId: 'master', sections: TEAM_SECTIONS, skillName: SKILL_NAME.source, builtin: ['feishu', 'github'],
       skillPrefix: SKILL_PREFIX, revision: 0, current: { ...defaults, config: defaultPrompts() },
       defaults: defaultPrompts(), parts: Object.entries(builtInParts()).map(([key, part]) => ({ key, ...part, base: builtInBase(part.text) })),
@@ -297,7 +297,7 @@ const ticketOf = (id: string) =>
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
-  'GET workflows': { answer: () => ({ generation: '0.0.-1', templates: [], resources: [], connected: false, skills: [] }) },
+  'GET workflows': { answer: () => ({ generation: '0.0.-1', templates: [], resources: [], connected: false, skills: [], collections: [] }) },
   'POST workflows': { body: true, answer: () => ({ generation: '0.0.-1', resources: [], plans: [], warnings: [], simulations: [] }) },
   'GET issues/:id/workflow': { query: ['run'], answer: () => server.workflow ?? refuse(404, 'Workflow not found') },
   'POST issues/:id/workflow': { body: true, answer: () => ({ ok: true }) },

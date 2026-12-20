@@ -31,11 +31,11 @@ A human follow-up still owned by an Executor is marked **Delivered to Ticket**, 
 
 Ticket details show the originating Trigger, Decision and reason, scope and Policy version. Assignments and secondary details are folded below the immediate actions. **Retry** is available for failed Input delivery or a Ticket waiting for a person after a blocked or failed Report. Ended Tickets show outcomes such as **Pull request merged** or **Stopped by a person**.
 
-## Stage skills and declarative plugins
+## Stage skills and collections
 
 In **Workflows**, choose **Stage skills** for project guidance and its revision history. In local profiles, open a role or module in YAML or JSON to bind skills. GitHub profiles expose the project stage editor without local issue scheduling.
 
-Use the independent **Skill Manager → Declarative plugins** tab to select a project, import trusted instructions, and manage plugin history.
+Open **Skill Manager → Collections** to group imported skills in a global or project scope and pin member versions. Select a role or module in the template editor to bind collections.
 
 ## Settings groups
 

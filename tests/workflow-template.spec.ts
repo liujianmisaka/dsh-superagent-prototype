@@ -171,3 +171,62 @@ it('runs the documented YAML, JSON fixtures and derived release template', async
   expect(sim!.batches.at(-1)).toEqual(['delivery'])
   expect(sim!.steps.find(n => n.id === 'build--tests')!.inputs.assessment).toMatchObject({ data: { level: 'low' } })
 })
+
+it('validates collection scope, pin conflicts and availability for standalone resources and possible graph roles', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'collection-check-'))
+  const path = join(root, '.agents/skills/audit')
+  mkdirSync(path, { recursive: true })
+  const manager = new SkillLibrary(join(root, 'manager'), () => [], root)
+  try {
+    manager.registerWorkspace({ title: 'App', path: root })
+    const workspace = manager.spaces()[0]!.id
+    lib = new TemplateLibrary(db, db, root, () => manager)
+    const adopt = async (body: string) => {
+      writeFileSync(join(path, 'SKILL.md'), '---\nname: audit\ndescription: Tests\n---\n' + body)
+      const token = (await manager.discover(workspace)).items[0]!.token
+      return (await manager.change(manager.list().generation, { kind: 'adopt', token, global: true })).entries[0]!.id
+    }
+    const id = await adopt('First')
+    await adopt('Second')
+    for (const scope of ['', workspace]) await manager.change(manager.list().generation, { kind: 'save-collection', workspace: scope,
+      name: 'checks', title: 'Checks', members: [{ id, revision: scope ? 1 : 2 }] })
+    const role = `apiVersion: 2
+kind: Role
+id: coder
+instructions: Write code
+access: write
+collections: [project:checks]`
+    const mod = `apiVersion: 2
+kind: Module
+id: build-set
+collections: [global:checks]
+steps:
+  - {id: split, type: task-graph, role: architect, allowRoles: [developer], writes: [src], instructions: Assign tasks}`
+    await expect(lib.process(request(role))).rejects.toThrow(/disabled/)
+    await manager.change(manager.list().generation, { kind: 'configure', workspace, id, mode: 'on', pin: null })
+    await expect(lib.process({ ...request(role), scope: 'global' })).rejects.toThrow(/scope/)
+    await expect(lib.process(request(mod.replace('global:checks', 'project:missing')))).rejects.toThrow(/missing/)
+    await expect(lib.process(request(mod.replace('global:checks', 'global:checks, global:checks')))).rejects.toThrow(/Duplicate/)
+    const source = role + '\n---\n' + mod + `
+---
+apiVersion: 2
+kind: Workflow
+id: checks
+roles: {developer: coder}
+steps: [{id: build, type: module, uses: build-set}]`
+    await expect(lib.process(request(source))).rejects.toThrow(/Conflicting skill revisions/)
+    const result = await lib.process(request(source.replace('global:checks', 'project:checks'), 'simulate'))
+    expect(result.plans[0]!.nodes[0]!.moduleLocked).toMatchObject([{ id, revision: 1 }])
+    expect(result.plans[0]!.roles.find(r => r.id === 'developer')!.locked).toMatchObject([{ id, revision: 1 }])
+    expect(result.simulations[0]!.pendingGraphs).toEqual(['build--split'])
+    expect(() => parseResources(role.replace('project:checks', 'checks'))).toThrow()
+    await expect(lib.process(request(mod.split('steps:')[0] + 'steps: [{id: gate, type: approval}]'))).rejects.toThrow(/require an agent/)
+    for (const [scope, name] of [['', 'code-quality'], [workspace, 'api-review']] as const)
+      await manager.change(manager.list().generation, { kind: 'save-collection', workspace: scope, name, title: name, members: [{ id }] })
+    const guide = readFileSync(new URL('../docs/project-skills.md', import.meta.url), 'utf8')
+    const example = guide.split('```yaml')[1]!.split('```')[0]!
+    const report = await lib.process(request(example, 'simulate'))
+    expect(report.simulations[0]!.steps[0]!.moduleLocked).toMatchObject([{ id, revision: 2 }])
+    expect(report.plans[0]!.roles[0]!.locked).toMatchObject([{ id, revision: 2 }])
+  } finally { manager.close(); rmSync(root, { recursive: true, force: true }) }
+})

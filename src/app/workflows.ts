@@ -7,7 +7,7 @@ import { policyVersion, type RoleModel } from '../policy.ts'
 import { defaultTemplate, overlaps, planSchema, workflowAction,
   type Role, type Task, type Template, type WorkflowAction } from '../workflow.ts'
 import { expandGraph, proposal, stageExample, stageResult, type Compiled, type StageNode, type StageResult, type ResolvedRole } from '../workflow-template.ts'
-import { TemplateError, type TemplateLibrary } from './template-library.ts'
+import { mergeSkills, TemplateError, type TemplateLibrary } from './template-library.ts'
 import type { Commands } from '../infra/commands.ts'
 import { integrateWorkflow, localBase } from '../infra/local-git.ts'
 import { IssueConflict, type Issue, type LocalIssues } from './issues.ts'
@@ -28,7 +28,7 @@ interface Run {
   template: Template; revision: number
   id: string; request: string; issue: Issue; created: string; updated: string; templateRevision: number
   state: 'planning' | 'approval' | 'running' | 'completed' | 'cancelled'; paused: boolean
-  promptRevision: number; stageRevision: number; pluginRevision: number | null; policy: string; skills: Skills; model: RoleModel | null
+  promptRevision: number; stageRevision: number; policy: string; skills: Skills; model: RoleModel | null
   base: string; integrated: string; nodes: Node[]; draft: Task[]; approved?: string
 }
 export interface WorkflowBinding {
@@ -65,7 +65,7 @@ function binding(run: Run, node: Node, ticket: string): WorkflowBinding {
   const assigned = run.template.roles.find(role => role.id === node.role)!
   const role = node.moduleSkills?.length ? { ...assigned, skills: [...new Set([...assigned.skills, ...node.moduleSkills])] } : assigned
   const skills = role.skills.map(stage => run.skills.find(skill => skill.stage === stage)!)
-  const locked = run.definition?.roles.find(r => r.id === node.role)?.locked
+  const locked = run.definition && mergeSkills(run.definition.roles.find(r => r.id === node.role)?.locked, node.moduleLocked)
   const { contract, id } = node
   const plan = contract === 'plan.v1'
   const allowed = node.graph ? run.template.roles.filter(r => node.graph!.allowRoles.includes(r.id)) : run.template.roles
@@ -96,7 +96,7 @@ function queued(node: StageNode): Node {
   return { ...structuredClone(node), state: 'queued', attempts: [] }
 }
 function adapt(plan: Compiled, reference: string): SavedTemplate {
-  const roles = plan.roles.map(({ managed, locked, ...role }) => role)
+  const roles = plan.roles.map(({ managed, collections, locked, ...role }) => role)
   return { revision: Number(reference.split('@')[1]), template: { id: plan.id, name: plan.name, apiVersion: 1,
     planner: plan.nodes.find(n => n.graph)?.role ?? '', parallelism: plan.parallelism, roles, tasks: [] } }
 }
@@ -186,7 +186,7 @@ export class Workflows {
         || definition?.nodes.some(node => node.moduleSkills?.includes(skill.stage)))
     this.save({ definition, id: randomUUID(), request: action.requestId, issue, created: now(), updated: now(),
       revision: 0, templateRevision: saved.revision, template, state: auto ? 'planning' : 'approval', paused: false,
-      promptRevision: prompt.revision, stageRevision: stages.revision, pluginRevision: stages.pluginRevision, policy: policyVersion(settings), skills, model: settings.executor.model,
+      promptRevision: prompt.revision, stageRevision: stages.revision, policy: policyVersion(settings), skills, model: settings.executor.model,
       base, integrated: base, draft: auto || definition ? [] : template.tasks,
       nodes: definition ? definition.nodes.map(queued) : auto ? [{ id: 'planner', title: 'Plan #' + issue.id, role: template.planner, contract: 'plan.v1',
         dependsOn: [], acceptance: ['Produce an actionable dependency graph for the issue'], writes: [], attempts: [], state: 'queued' }] : [] })
