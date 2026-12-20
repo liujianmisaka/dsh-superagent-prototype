@@ -1,4 +1,6 @@
 /** Declarative workflow resources. Resolution and simulation have no access to the executor or Git. */
+import { connections, lookup, referenceOf, resolveSpec, unique } from './workflow-resolution.ts'
+export { lookup, referenceOf } from './workflow-resolution.ts'
 import { z } from 'zod'
 import { parseAllDocuments } from 'yaml'
 import { STAGES } from './stages.ts'
@@ -48,8 +50,8 @@ const workflow = z.strictObject({ ...meta, kind: z.literal('Workflow'), extends:
 })
 const schema = z.discriminatedUnion('kind', [role, contract, moduleSchema, workflow])
 export type Resource = z.infer<typeof schema>
-type Step = z.infer<typeof step>
-type Spec = z.infer<typeof workflow>
+export type Step = z.infer<typeof step>
+export type Spec = z.infer<typeof workflow>
 type Custom = z.infer<typeof contract>
 export type Scope = 'builtin' | 'global' | 'project'
 export interface ResourceVersion { scope: Scope; revision: number; resource: Resource }
@@ -111,57 +113,6 @@ export function stageExample(node: StageNode) {
   } : {} }
 }
 
-function applyPatches(inherited: Step[], patches: Spec['patches']) {
-  const list = structuredClone(inherited)
-  for (const change of patches) {
-    for (const step of list) step.dependsOn = connections(step)
-    const index = list.findIndex(step => step.id === change.target)
-    const target = list[index]
-    if (!target) throw new Error('Unknown patch target ' + change.target)
-    const rewire = (to: string[]) => {
-      for (const s of list) if (s !== target) s.dependsOn = [...new Set(s.dependsOn.flatMap(dep => dep === target.id ? to : [dep]))]
-    }
-    if (change.op === 'disable') {
-      if (target.type === 'approval') throw new Error('Cannot remove an approval by patch')
-      rewire(target.dependsOn)
-      list.splice(index, 1)
-    } else {
-      const item = structuredClone(change.step)
-      if (change.op === 'replace') {
-        if (item.id !== target.id || target.type === 'approval' && item.type !== 'approval') throw new Error('Replacement must preserve ID and approvals')
-        if (!item.dependsOn.length) item.dependsOn = target.dependsOn
-        list[index] = item
-      } else if (change.op === 'before') {
-        item.dependsOn = [...new Set([...item.dependsOn, ...target.dependsOn])]
-        target.dependsOn = [item.id]
-        list.splice(index, 0, item)
-      } else {
-        rewire([item.id])
-        item.dependsOn = [...new Set([...item.dependsOn, target.id])]
-        list.splice(index + 1, 0, item)
-      }
-    }
-  }
-  return list
-}
-
-/** Resolve a pinned or floating reference. An explicit scope bypasses local shadowing. */
-export function lookup(resources: ResourceVersion[], kind: Resource['kind'], reference: string) {
-  const [value, revision] = reference.split('@')
-  const [scope, key] = value!.includes(':') ? value!.split(':') : [undefined, value]
-  for (const layer of scope ? [scope] : ['project', 'global', 'builtin']) {
-    const matches = resources.filter(r => r.scope === layer && r.resource.kind === kind && r.resource.id === key)
-    if (!matches.length) continue
-    const match = revision ? matches.find(r => r.revision === Number(revision)) : matches.reduce((a, b) => a.revision > b.revision ? a : b)
-    if (match) return match
-    break
-  }
-  throw new Error('Missing ' + kind + ' ' + reference)
-}
-export const referenceOf = (v: ResourceVersion) => v.scope + ':' + v.resource.id + '@' + v.revision
-const unique = <T>(items: T[]) => [...new Set(items)]
-const connections = (s: Step) => unique([...s.dependsOn, ...('input' in s ? Object.values(s.input)
-  .filter(i => !i.from.startsWith('$input.')).map(i => i.from) : [])])
 export function compile(resources: ResourceVersion[], reference: string): Compiled {
   const sources = new Set<string>()
   function get<K extends Resource['kind']>(kind: K, key: string) {
@@ -169,16 +120,7 @@ export function compile(resources: ResourceVersion[], reference: string): Compil
     sources.add(kind + ' ' + referenceOf(version))
     return version.resource as Extract<Resource, { kind: K }>
   }
-  function inherit(key: string, stack: Spec[]): Spec {
-    const current = get('Workflow', key)
-    if (stack.includes(current) || stack.length >= 12) throw new Error('Workflow inheritance cycle or depth exceeded')
-    const parent = current.extends ? inherit(current.extends, [...stack, current]) : undefined
-    const steps = (current.steps ?? parent?.steps ?? []).map(s => ({ ...s, dependsOn: connections(s) }))
-    return { ...current, parallelism: current.parallelism ?? parent?.parallelism ?? 2,
-      roles: { ...parent?.roles, ...current.roles }, modules: { ...parent?.modules, ...current.modules },
-      steps: applyPatches(steps, current.patches) }
-  }
-  const spec = inherit(reference, [])
+  const spec = resolveSpec(reference, key => get('Workflow', key))
   for (const value of Object.values(spec.roles)) get('Role', value)
   for (const value of Object.values(spec.modules)) get('Module', value)
   const roles = new Map<string, ResolvedRole>()

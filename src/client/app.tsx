@@ -168,7 +168,7 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
   const page = (() => {
     switch (route.page) {
       case 'workflows': return state?.setup.local ? <TemplatePage /> : state ? <StageEditor /> : waiting
-      case 'issues': return state?.setup.local ? <IssuesPage id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
+      case 'issues': return state?.setup.local ? <IssuesPage template={route.query?.template} id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
       case 'overview': return <OverviewPage />
       case 'source': return <SourceStatus />
       case 'trigger': return route.id !== undefined ? <ThreadPage key={route.id} id={route.id} target={route.query?.trigger} />

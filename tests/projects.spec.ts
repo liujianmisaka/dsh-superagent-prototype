@@ -156,6 +156,14 @@ it('shares global resources, isolates project overrides and simulates without cr
   const get = async (id: string) => (await host.api('GET', 'workflows', undefined, id)).body
   const initial = await get('default')
   const source = JSON.stringify({ kind: 'Workflow', apiVersion: 2, id: 'team', extends: 'builtin:analysis@1', parallelism: 4 })
+  const draft = { generation: initial.generation, scope: 'project', source }
+  const { draftId, revision } = (await host.api('POST', 'workflows/drafts', draft)).body
+  expect(revision).toBe(1)
+  expect((await host.api('GET', 'workflows/drafts/' + draftId)).body.source).toBe(source)
+  expect((await host.api('GET', 'workflows/drafts', undefined, other)).body).toEqual([])
+  expect((await host.api('POST', 'workflows/drafts', { ...draft, draftId, revision })).body.revision).toBe(2)
+  expect((await host.api('POST', 'workflows/drafts', { ...draft, draftId, revision })).status).toBe(409)
+  expect((await get('default')).templates).toEqual(initial.templates)
   const publish = { kind: 'publish', generation: initial.generation, source, scope: 'global' }
   expect((await host.api('POST', 'workflows', publish)).status).toBe(200)
   expect((await host.api('POST', 'workflows', publish, other)).status).toBe(409)

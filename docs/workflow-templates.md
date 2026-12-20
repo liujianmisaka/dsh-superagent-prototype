@@ -1,12 +1,15 @@
 # Workflow templates v2
 
-In a local or [mixed multi-project profile](local-issues.md#mixing-local-and-github-issues) open **Superagent → Workflows** (工作流). In multi-project mode select the project first. The editor accepts YAML documents separated by `---`, a JSON object or an array. The YAML and JSON buttons load a normalized copy of a revision. Save any draft before loading another revision or switching projects.
+In a local or [mixed multi-project profile](local-issues.md#mixing-local-and-github-issues), select the project and open **Superagent → Workflows** (工作流). The default view shows the published standard feature template. **Switch template** searches published versions and saved drafts. Use **History** for previous revisions.
 
-1. Start with **Inheritance example**, or paste the bundle below. **Validate** checks references, dependency cycles, role access, input and output types, and managed skill availability.
-2. Choose **Simulate** to inspect batches, approval points, versions, sample inputs and outputs. This creates no issues, runs, tickets or commits and makes no model calls.
-3. Choose **Project** or **Global**, then **Publish revision**. Global revisions are shared by projects in this multi-project instance. Single-project profiles keep both scopes in their own database. Each publication appends revisions atomically. Reopen an older revision and publish it again to restore its content.
-4. Open **Issues → an issue → Dispatch task → Workflow**, select the new template, then **Preview execution plan**. This saves a run and reserves the issue. Inspect the plan and skill versions, then approve or cancel. Every dynamic graph requires separate approval.
-5. Follow progress and inspect results in the issue. Existing [v1 plans, pause, retry, cancellation, delivery and recovery](local-issues.md#smart-workflows) remain available. Keep the same profile and repository. Back up the project databases, multi-project registry, managed skill store and Git refs together.
+1. Inspect a numbered step to see its inputs, output, role and rules. **Customize step** starts a project copy for built-in and global resources. Project revisions can be edited in place as a new draft or duplicated. Reordering preserves dependencies. Use **Wait for** and input mappings to change execution order. A module groups steps. A dynamic graph requires approval of its plan before the allowed roles execute subtasks.
+2. **Customize skills and instructions** creates a separate role or module, published with the template. Use **Shared resources** to edit reusable roles, step groups and formats. **Project defaults** applies to every role or module using the selected stage in this project.
+3. **Save draft** stores an unpublished revision in this project's database. Reopen it with **Switch template**. Save before navigating away or switching projects. **Validate** checks references, cycles, access, input and output types, and skill availability. **Simulate** estimates batches and shows approval points without creating issues, runs, tickets or commits or making model calls.
+4. Choose **Project** or **Global**, then **Publish revision**. Review all resources, scope, versions and permissions before confirming. Global revisions are shared by projects in this instance. Single-project profiles keep both scopes in their own database. Publication appends revisions atomically. To restore an earlier version, open it from history and publish a new revision.
+5. **Use in Issue** preselects the exact published version. Choose an issue, review the selection under **Dispatch task → Workflow**, then choose **Preview execution plan**. This saves a run and reserves the issue. Inspect the plan and skill versions, then approve or cancel. Each dynamic graph requires separate approval.
+6. Follow progress and inspect results in the issue. Existing [v1 plans, pause, retry, cancellation, delivery and recovery](local-issues.md#smart-workflows) remain available. Keep the same profile and repository. Back up the project databases, multi-project registry, managed skill store and Git refs together.
+
+**Advanced configuration** accepts YAML documents separated by `---`, a JSON object or an array. Use **Inheritance example** for a patch-based template. Detaching steps replaces inheritance with the resolved steps and aliases in the draft. Use the source editor to maintain patches or arbitrary multi-resource bundles. Converting formats and editing steps can normalize formatting and remove comments.
 
 ## Example bundle
 
@@ -91,7 +94,7 @@ Paste this optional JSON into **Simulation fixtures**. Expanded IDs use `--` as 
 
 ## Stage skills
 
-Open **Workflows → Stage skills** to edit project guidance and inspect the effective text. Select a single Role or Module in YAML or JSON to edit its `skills` list with checkboxes. Module skills apply to nested steps and dynamic children in addition to role skills. Each stage is registered once per worker. Bindings publish with the resource. Project guidance has its own revision history.
+Open **Workflows → Project defaults** to edit project guidance and inspect the effective text. Select a role or step group under **Shared resources** to edit its `skills` list with checkboxes. Module skills apply to nested steps and dynamic children in addition to role skills. Each stage is registered once per worker. Bindings publish with the resource. Project guidance has its own revision history.
 
 In **Skill Manager → Collections**, group standard skills and optionally pin member revisions. Bind up to 16 collections per Role or Module using the checkboxes or `collections: [global:quality, project:api-review]`. Global resources can only reference global collections. Members must be enabled and model-invocable in the target project. Direct bindings and collection members are deduplicated by identity and revision. Conflicting versions fail validation, including for possible dynamic tasks. Plans freeze selected packages before approval. See the [collection example](project-skills.md).
 

@@ -42,6 +42,7 @@ it('edits structured skill bindings in a role or module draft without publishing
   server.setup.local = true
   at({ page: 'workflows' })
   await mount()
+  await click('高级配置')
   const editor = field<HTMLTextAreaElement>('YAML / JSON')
   await type(editor, 'apiVersion: 2\nkind: Module\nid: scope\nsteps: []')
   await click(all('.dt-resource .dt-card input[type="checkbox"]')[0]!)

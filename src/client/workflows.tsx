@@ -10,16 +10,16 @@ const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 type Dispatch = ReturnType<import('../app/issues.ts').LocalIssues['dispatchState']>
 
-export function DispatchPanel({ issue, dispatch, local, busy, send, refresh }: {
-  issue: Issue; dispatch: Dispatch; local: boolean; busy: boolean
+export function DispatchPanel({ issue, template, dispatch, local, busy, send, refresh }: {
+  template?: string; issue: Issue; dispatch: Dispatch; local: boolean; busy: boolean
   send(action: Extract<IssueRequest['action'], { kind: 'send' | 'comment' }>): Promise<boolean>
   refresh(): Promise<void>
 }) {
   const { t } = usePanel()
-  const [mode, choose] = useState<'direct' | 'workflow'>('direct')
+  const [mode, choose] = useState<'direct' | 'workflow'>(template && dispatch === 'idle' ? 'workflow' : 'direct')
   const [text, write] = useState('')
   const [posting, setPosting] = useState(false)
-  const [selected, select] = useState('')
+  const [selected, select] = useState(template ?? '')
   if (!dispatch) return <p role="alert" className="dt-error">{t('dispatch.restart')}</p>
   const workflow = dispatch === 'workflow' || mode === 'workflow'
   const open = issue.state === 'open'
@@ -97,6 +97,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
   if (!data) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
   const { templates, run, library } = data
   const resource = library.templates.find(s => s.reference === (selected || 'builtin:standard-feature@1'))
+  const missing = selected.includes(':') && !resource
   const gate = run?.nodes.find(n => n.id === run.checkpoint)
   const draftKey = (run?.id ?? '') + '/' + (run?.checkpoint ?? '')
   const saved = templates.find(item => item.template.id === selected) ?? templates[0]!
@@ -109,14 +110,15 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
     {!active && !history && <div className="dt-filters">
-      <select className="dt-select" aria-label={t('workflow.template')} disabled={!!editor || busy} value={resource?.reference ?? template.id} onChange={e => select(e.target.value)}>
+      <select className="dt-select" aria-label={t('workflow.template')} disabled={!!editor || busy} value={missing ? selected : resource?.reference ?? template.id} onChange={e => select(e.target.value)}>
+        {missing && <option value={selected} disabled>{selected}</option>}
         <optgroup label={t('workflow.library')}>
           {library.templates.map(item => <option key={item.reference} value={item.reference}>{item.name} · {item.reference}</option>)}
         </optgroup>
         {templates.map(({ template, revision }) => <option key={template.id} value={template.id}>{template.name} · {template.id} v{revision}</option>)}
       </select>
       <Button onClick={() => navigate({ page: 'workflows' })}>{t('workflow.library')}</Button>
-      {!resource && <Button disabled={busy} onClick={() => edit(editor ? undefined : { text: pretty(template), id: template.id, revision })}>
+      {!resource && !missing && <Button disabled={busy} onClick={() => edit(editor ? undefined : { text: pretty(template), id: template.id, revision })}>
         {editor ? t('cancel') : t('workflow.edit')}</Button>}
     </div>}
     {editor && !active && !history ? <>
@@ -128,7 +130,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
       })}>{t('save')}</Button></div>
     </> : available && !active && !history && !closed && <>
       {children}
-      {resource ? <div className="dt-toolbar">
+      {missing ? <p className="dt-error" role="alert">{t('lang') === 'zh' ? '预选版本已不可用，请重新选择工作流。' : 'The selected revision is unavailable. Select a workflow.'}</p> : resource ? <div className="dt-toolbar">
         <Button disabled={busy} variant="primary" onClick={() => submit({ kind: 'launch', instruction: instruction || undefined,
           requestId: nextRequest(resource.reference + '/' + library.generation),
           reference: resource.reference, generation: library.generation, issueRevision: issue.revision })}>{t('workflow.launch')}</Button>

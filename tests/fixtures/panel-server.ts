@@ -2,6 +2,8 @@
  * Typed fake management API server for panel tests. Implements every route in `src/app/api.ts` and records any
  * undeclared query parameter or body mismatch in `server.misuse`, which `usePanelServer` asserts is empty after each test.
  */
+import { DatabaseSync } from 'node:sqlite'
+import { TemplateLibrary } from '../../src/app/template-library.ts'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { z } from 'zod'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -297,10 +299,23 @@ const ticketOf = (id: string) =>
   [...server.tickets.open, ...server.person, ...server.tickets.ended].find(ticket => ticket.id === id) ?? server.ticketDetails[id]
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
+let database: DatabaseSync | undefined
+let library: TemplateLibrary
+function catalog() {
+  if (!database) {
+    database = new DatabaseSync(':memory:')
+    library = new TemplateLibrary(database, database, '.', () => undefined)
+  }
+  return library
+}
+
 const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET workflow-runs': { query: ['active', 'offset'], answer: () => ({ items: [], more: false }) },
-  'GET workflows': { answer: () => ({ generation: '0.0.-1', templates: [], resources: [], connected: false, skills: [], collections: [] }) },
-  'POST workflows': { body: true, answer: () => ({ generation: '0.0.-1', resources: [], plans: [], warnings: [], simulations: [] }) },
+  'GET workflows': { answer: () => catalog().view() },
+  'GET workflows/drafts': { answer: () => catalog().drafts() },
+  'GET workflows/drafts/:id': { answer: ({ params }) => catalog().draft(params.id) },
+  'POST workflows/drafts': { body: true, answer: ({ body: b }) => catalog().saveDraft(b.scope, b.generation, b.source, b.draftId, b.revision) },
+  'POST workflows': { body: true, answer: ({ body }) => catalog().process(body).catch(e => refuse(400, e.message)) },
   'GET issues/:id/workflow': { query: ['run'], answer: () => server.workflow ?? refuse(404, 'Workflow not found') },
   'POST issues/:id/workflow': { body: true, answer: () => ({ ok: true }) },
   'GET issues': { query: ['q', 'state', 'offset'], answer: () => server.issueList ?? ({ items: [], more: false }) },
@@ -488,6 +503,8 @@ export function usePanelServer(cleanup: () => void) {
     }))
   })
   afterEach(() => {
+    database?.close()
+    database = undefined
     try { expect(server.misuse).toEqual([]) }
     finally { cleanup(); vi.unstubAllGlobals() }
   })

@@ -487,26 +487,39 @@ button.dt-issue-line[aria-current] { background:var(--wb-active); }
   .dt-issue-line .dt-issue-name .wb-truncate { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; }
 }
 
-.dt-studio { display:grid; gap:18px; grid-template-columns:minmax(0,1fr); align-items:start; }
-.dt-library { max-height:42vh; overflow:auto; padding:2px 9px 8px 2px; }
-.dt-library .dt-row { border-radius:6px; border-bottom:1px solid var(--wb-line); }
-.dt-library .dt-row[data-current=true] { background:var(--wb-active); }
-.dt-library .dt-mono { overflow-wrap:anywhere; font-size:12px; color:var(--wb-muted); }
-.dt-library .dt-input { flex:1 1 105px; min-width:96px; }
-.dt-studio :is(.dt-select, .dt-input) { width:auto; max-width:100%; }
-.dt-studio summary { cursor:pointer; padding:6px 0; }
-.dt-stage-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-block:5px; border-top:1px solid var(--wb-line); }
-.dt-stage-line .wb-tools { margin-left:auto; }
+.dt-flow, .dt-resource { gap:14px; }
+.dt-flow :is(h2,h3) { margin:0; font-size:17px; line-height:1.5; }
+.dt-flow .wb-filters, .dt-advanced { align-self:flex-start; }
+.dt-flow .wb-tools, .dt-flow .wb-tools > * { min-width:0; max-width:100%; }
+.dt-flow summary, .dt-flow-dialog summary { cursor:pointer; padding:6px 0; }
+.dt-flow .wb-tools :is(.dt-select,.dt-input), .dt-library .dt-select { width:auto; max-width:100%; }
+.dt-flow small, .dt-step-detail dt { color:var(--wb-muted); }
+.dt-flow-dialog.dt-modal { width:min(680px,100%); overflow-wrap:anywhere; }
+.dt-flow-dialog .dt-row { border:0; border-radius:6px; justify-content:space-between; text-align:left; color:inherit; font:inherit; background:none; cursor:pointer; }
+.dt-flow-dialog .dt-row:hover { background:var(--dsw-alias-interactive-bg-hover); }
+.dt-library .dt-input { flex:1 1 135px; min-width:96px; }
+.dt-flow-batch { display:grid; gap:6px; padding:10px 0; border-top:1px solid var(--dsw-alias-border-l3); }
+.dt-studio { display:grid; gap:18px; grid-template-columns:minmax(220px,30%) minmax(0,1fr); align-items:start; }
+.dt-step-list { display:grid; gap:5px; }
+.dt-step-list button { display:flex; align-items:center; padding:12px; border-radius:10px; border:1px solid transparent; gap:10px; background:none; color:inherit; text-align:left; font:inherit; cursor:pointer; overflow-wrap:anywhere; }
+.dt-step-list button:hover { background:var(--wb-hover); }
+.dt-step-list button[aria-pressed=true] { background:var(--wb-active); color:var(--wb-accent); border-color:color-mix(in srgb,var(--wb-accent) 32%,transparent); }
+.dt-step-list button span:first-child { display:grid; flex:none; place-items:center; border-radius:50%; width:25px; height:25px; border:1px solid var(--wb-line); font-size:12px; }
+.dt-step-list button[aria-pressed=true] span:first-child { background:var(--wb-accent); color:var(--wb-bg); }
+.dt-step-list small { display:block; font-size:12px; margin-top:3px; }
+.dt-step-detail { padding:clamp(14px,2cqw,26px); gap:16px; }
+.dt-step-detail dl { display:grid; grid-template-columns:auto minmax(0,1fr); margin:0; gap:10px 22px; border-block:1px solid var(--wb-line); padding:16px 0; }
+.dt-step-detail dd { margin:0; }
 .dt-guided { gap:8px; padding:10px 12px; border-radius:8px; background:var(--wb-tint); }
 .dt-guided .wb-tools label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .dt-guided .dt-input { flex:1; min-width:100px; }
-.dt-studio .dt-binding { display:block; margin-top:6px; }
-.dt-publish { position:sticky; bottom:0; background:var(--wb-bg); border-top:1px solid var(--wb-line); padding:10px 0; z-index:1; }
+.dt-resource .dt-binding { display:block; margin-top:6px; }
 .dt-resource .dt-textarea { max-width:100%; }
-.dt-studio small { color:var(--wb-muted); }
-@container workarea (min-width:830px) {
-  .dt-studio { grid-template-columns:minmax(275px,32%) minmax(0,1fr); }
-  .dt-library { max-height:76vh; position:sticky; top:0; border-right:1px solid var(--wb-line); }
+@container workarea (max-width:700px) {
+  .dt-studio { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .dt-step-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .dt-step-list button { padding:7px; gap:6px; align-items:start; }
+  .dt-step-list button span:first-child { width:19px; height:19px; }
 }
 #dt-record { display:flex; flex-direction:column; gap:16px; min-width:0; }
 .dt-runs summary { padding:8px 0; cursor:pointer; font-weight:600; }
@@ -524,7 +537,4 @@ button.dt-issue-line[aria-current] { background:var(--wb-active); }
 @container workbench (max-width:860px) {
   .wb .dt-load-link { order:-1; white-space:nowrap; }
   .wb .wb-scope { flex:1 1 120px; }
-}
-@container workarea (max-width:829px) {
-  .dt-publish { position:static; }
 }

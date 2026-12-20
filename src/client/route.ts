@@ -9,7 +9,7 @@ export type Tab = typeof TABS[number]
 export const SETTINGS_GROUPS = ['source', 'eval', 'execution', 'prompts', 'deployment'] as const
 export type SettingsGroup = typeof SETTINGS_GROUPS[number]
 export type Route = { page: 'overview' | 'source' | 'workflows'; id?: undefined; query?: undefined }
-  | { page: 'issues'; id?: string; query?: undefined }
+  | { page: 'issues'; id?: string; query?: { template: string } }
   | { page: 'trigger'; id?: undefined; query?: { filter?: ThreadFilter } }
   | { page: 'trigger'; id: string; query?: { trigger?: string } }
   | { page: 'eval'; id?: undefined; query?: { filter?: DecisionFilter; window?: '24h' } }
@@ -36,7 +36,11 @@ export function parseRoute(value: unknown): Route | undefined {
   const record = typeof id === 'string' && id ? id : undefined
   switch (page) {
     case 'overview': case 'source': case 'workflows': return { page }
-    case 'issues': return record && /^(new|[1-9]\d*)$/.test(record) ? { page, id: record } : { page }
+    case 'issues': {
+      const template = text('template')
+      const target = template && /^(project|global|builtin):[a-z][a-z0-9-]{0,39}@[1-9]\d{0,8}$/.test(template) ? { query: { template } } : {}
+      return record && /^(new|[1-9]\d*)$/.test(record) ? { page, id: record, ...target } : { page, ...target }
+    }
     case 'trigger': return record ? { page, id: record, query: compact({ trigger: text('trigger') }) }
       : { page, query: compact({ filter: pick(THREAD_FILTERS, query?.filter) }) }
     case 'eval': return { page, query: compact({ filter: pick(DECISION_FILTERS, query?.filter),

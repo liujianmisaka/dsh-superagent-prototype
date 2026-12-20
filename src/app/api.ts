@@ -33,6 +33,10 @@ export interface Api {
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
   'GET workflow-runs': { query: { active: 'yes' | 'all'; offset: number }; response: ReturnType<Workflows['recent']> }
   'GET workflows': { response: ReturnType<TemplateLibrary['view']> }
+  'GET workflows/drafts': { response: ReturnType<TemplateLibrary['drafts']> }
+  'GET workflows/drafts/:id': { response: ReturnType<TemplateLibrary['draft']> }
+  'POST workflows/drafts': { body: { scope: 'global' | 'project'; source: string; generation: string; draftId?: string; revision?: number }
+    response: ReturnType<TemplateLibrary['saveDraft']> }
   'POST workflows': { body: LibraryRequest; response: Awaited<ReturnType<TemplateLibrary['process']>> }
   'GET issues/:id/workflow': { query: { run?: string }; response: ReturnType<Workflows['view']> }
   'POST issues/:id/workflow': { body: WorkflowAction; response: { ok: boolean } }

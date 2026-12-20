@@ -16,7 +16,7 @@ To run without GitHub, use a dedicated DSH profile. Set `localRepository` for a 
 
 In multi-project mode, [register GitHub accounts and choose the issue source per project](docs/local-issues.md#mixing-local-and-github-issues). Local and GitHub projects share the worker limit. Existing projects stay local until you change their source.
 
-Open a local issue or a GitHub Issue in a multi-project profile and choose **Dispatch task → Workflow** to [configure roles, generate a task graph and approve execution](docs/local-issues.md#smart-workflows). Direct assignment remains available. The **Workflows** tab also lets you [compose and simulate versioned YAML or JSON templates](docs/workflow-templates.md). You can also [ask the main agent to design, publish and submit a plan for approval](docs/workflow-templates.md#managing-workflows-from-the-main-agent).
+Open a local issue or a GitHub Issue in a multi-project profile and choose **Dispatch task → Workflow** to [configure roles, generate a task graph and approve execution](docs/local-issues.md#smart-workflows). Direct assignment remains available. The **Workflows** tab also lets you [edit workflow steps, simulate and publish a template](docs/workflow-templates.md). You can also [ask the main agent to design, publish and submit a plan for approval](docs/workflow-templates.md#managing-workflows-from-the-main-agent).
 
 See [Windows and local issue setup](docs/local-issues.md) for the PowerShell launcher, Linux configuration and verification steps. For optional [trusted LAN access](docs/local-issues.md#trusted-lan-access), add `-Lan` on Windows or `--lan` on Linux.
 
@@ -26,7 +26,7 @@ See [Windows and local issue setup](docs/local-issues.md) for the PowerShell lau
 
 ## Project skills and collections
 
-Open **Superagent → Workflows → Stage skills** to customize the nine stages. Use **Skill Manager → Collections** to group managed skills globally or per project. Bind collections to roles and modules in the workflow editor. See the [project skills guide](docs/project-skills.md) for examples.
+Open **Superagent → Workflows → Project defaults** to customize the nine stages. Use **Skill Manager → Collections** to group managed skills globally or per project. Bind collections to roles and modules in the workflow editor. See the [project skills guide](docs/project-skills.md) for examples.
 
 ## GitHub setup
 

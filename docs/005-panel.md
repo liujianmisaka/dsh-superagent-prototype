@@ -39,7 +39,7 @@ Ticket details show the originating Trigger, Decision and reason, scope and Poli
 
 ## Stage skills and collections
 
-In **Workflows**, choose **Stage skills** for project guidance and its revision history. In local profiles, open a role or module in YAML or JSON to bind skills. GitHub profiles expose the project stage editor without local issue scheduling.
+In **Workflows**, choose **Project defaults** for project guidance and its revision history. In local profiles, open a role or step group under **Shared resources** to bind skills. GitHub profiles expose the project stage editor without local issue scheduling.
 
 Open **Skill Manager → Collections** to group imported skills in a global or project scope and pin member versions. Select a role or module in the template editor to bind collections.
 

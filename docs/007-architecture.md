@@ -353,6 +353,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/workflows.ts` | Main-agent workflow design, launch requests, run inspection and scoped skill reads |
 | `src/app/tools/main.ts` | The main Session's tools |
 | `src/app/tools/executor.ts` | An Executor Session's tools |
+| `src/workflow-resolution.ts` | Shared reference lookup, dependency and inheritance resolution for the panel and compiler |
 | `src/workflow-template.ts` | Workflow v2 resources, module compilation, contracts and simulation |
 | `src/workflow.ts` | Workflow v1 contracts, graph validation and path scope rules |
 | `src/stages.ts` | Stage identifiers and project guidance over built-in defaults |
@@ -396,7 +397,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `packages/panel-ui/workbench.tsx`, `workbench.css` | Shared responsive navigation, filters, badges and Harness theme tokens compiled into each plugin |
 | `packages/dsh-skill-manager/src/diagnostics.tsx` | Grouped skill import diagnostics |
 | `src/client/recent-runs.tsx` | Active workflows and recent execution snapshots with ticket links |
-| `src/client/resource-editor.tsx` | Single-document editing of resource identity, roles, managed skills and steps |
+| `src/client/resource-editor.tsx` | Editing resource identity, role permissions and managed skills |
+| `src/client/workflow-draft.ts` | Guided workflow projection, defaults, and advanced source conversion |
+| `src/client/workflow-form.tsx` | Step editor, dependencies, isolated role and module customizations |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
 | `src/client/workflows.tsx` | Shared task dispatch, workflow editor, plan approval, node progress and history |
 | `src/client/github-markdown.tsx` | GitHub issue Markdown, sanitized links, tables and task lists |

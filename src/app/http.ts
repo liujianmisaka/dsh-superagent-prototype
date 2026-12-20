@@ -188,6 +188,19 @@ function routes(runtime: HttpHost): Routes {
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
     'GET workflow-runs': ({ query }) => workflows().recent(query.active === 'yes', offset.parse(query.offset)),
     'GET workflows': () => workflows().library.view(),
+    'GET workflows/drafts': () => workflows().library.drafts(),
+    'GET workflows/drafts/:id': ({ params }) => workflows().library.draft(z.string().uuid().parse(params.id)),
+    'POST workflows/drafts': async ({ body }) => {
+      const { scope, generation, source, draftId, revision } = z.strictObject({
+        scope: z.enum(['global', 'project']), generation: z.string().max(80), source: z.string().max(240000),
+        draftId: z.string().uuid().optional(), revision: z.number().int().positive().optional(),
+      }).parse(await body(1024 * 1024))
+      try { return workflows().library.saveDraft(scope, generation, source, draftId, revision) }
+      catch (error) {
+        if (error instanceof IssueConflict || error instanceof z.ZodError) throw error
+        throw new TemplateError(error instanceof Error ? error.message.slice(0, 1600) : 'Invalid draft')
+      }
+    },
     'POST workflows': async ({ body }) => workflows().library.process(await body(1024 * 1024)),
     'GET issues/:id/workflow': ({ params, query }) => workflows().view(issueId.parse(params.id), query.run),
     'POST issues/:id/workflow': async ({ params, body }) => workflows().change(issueId.parse(params.id), await body(512 * 1024)),
