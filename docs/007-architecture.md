@@ -470,6 +470,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |
 | `tests/stages.spec.ts` | Project guidance composition, version history and stale edits |
 | `tests/lan.spec.ts` | LAN address discovery, ambiguity and explicit binding restrictions |
+| `tests/launcher.spec.ts` | PowerShell deployment, incremental preparation, profile reuse and LAN launches |
 | `tests/http.spec.ts` | The same-origin, loopback and LAN checks, the status of each kind of failure, the body limit, path parameters and queries |
 | `tests/settings.spec.ts` | Settings saves that race a model or account check, a Policy sync that a save outran, and the refusals of the pause, a sync and a block |
 | `tests/views.spec.ts` | What the management views derive from the Store, such as the Thread a dropped message belongs to |

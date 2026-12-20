@@ -4,20 +4,30 @@ A local profile manages one trusted Git repository by default, or several in mul
 
 ## Windows quick start
 
-Use PowerShell 7, Git for Windows, Node.js `^24.22.3 || >=26.13.1` and pnpm. Installation pins the project CLI to DeepSeek Harness `0.3.0-rc.4`. The launcher checks Node on PATH and can use a compatible Node bundled in the standard per-user DeepSeek Harness desktop installation. It keeps the existing global CLI and desktop profile intact. Run these commands from this bundle checkout. Replace the repository path with the root of your target Git working tree. It needs at least one commit.
+From the checkout, use PowerShell 7 and Git for Windows. The launcher looks for Node.js `^24.22.3 || >=26.13.1` on PATH and in the standard per-user DeepSeek Harness desktop installation. It does not install Node.js or Git. For multi-project mode the same command handles first use and subsequent launches.
 
 ```powershell
-pnpm install --frozen-lockfile
-pnpm build
-pwsh -File ./scripts/dsh-superagent.ps1 init -Repository 'D:\dev\my-project'
-pwsh -File ./scripts/dsh-superagent.ps1 start
+./scripts/dsh-superagent.ps1 start -MultiProject
 ```
+
+For a single project, provide the Git working tree root with at least one commit on first use. Relative paths are resolved from your current directory.
+
+```powershell
+./scripts/dsh-superagent.ps1 start -Repository 'D:\dev\my-project'
+# Subsequent launches
+./scripts/dsh-superagent.ps1 start
+```
+
+- The launcher uses the pnpm version pinned in `package.json`. It can prepare a checkout-local copy under `.artifacts` using npm or Corepack. The first installation may need network access. No global installation is changed.
+- It installs missing or changed dependencies with `pnpm install --frozen-lockfile`. The first run with this launcher builds both plugins with `pnpm build`. Later starts compare source, shared UI, build settings, dependency files and generated JavaScript against the last successful build in `node_modules/.dsh-superagent-build.json`. An up-to-date profile can start without fetching packages.
+- Use `init` instead of `start` to prepare only. Both commands reuse existing settings. If the profile is incomplete or a data directory exists without its profile, check `DSH_HOME`, the profile name and backups. Do not delete the state directory to bypass this check.
+- `status` does not install, build or initialize anything. `install-skills` still adds the independent Skill Manager to an existing profile.
 
 The PowerShell launcher defaults to `~/.dsh-superagent` to keep SuperAgent separate from DeepSeek Desktop. It links this checkout under `profiles/superagent-local` and stores the database and worktrees under `state/superagent-local` within that home. Configure your model separately on first use.
 
 An explicit `DSH_HOME` takes precedence for both `init` and `start`. The launcher leaves existing profiles and data in `~/.dsh` untouched. To reopen an older installation in that directory, set `$env:DSH_HOME = "$HOME\.dsh"` in the terminal before starting. This opts back into the shared home. To use the isolated default, run the launcher in a terminal where `DSH_HOME` is unset.
 
-Use `-ProfileName` for a different profile, `-StateDir` for a new private directory outside the target repository, `-BaseRef` for a named branch or commit, and `-Port` to change the loopback port from 3082. Initialization refuses to replace an existing profile or state directory. For upgrades, rebuild and restart the existing profile.
+Use `-ProfileName` for a different profile, `-StateDir` for a new private directory outside the target repository, `-BaseRef` for a named branch or commit, and `-Port` to change the loopback port from 3082. These settings apply when creating a profile. Startup preserves an existing profile and its data.
 
 Start runs in the foreground. Open the URL printed by DSH, continue past the preview notice, configure your model in DSH and select **Superagent → Issues**. Keep the URL private. Use Ctrl+C in the foreground console to stop. To check the live instance from a second terminal, run the following with the configured port.
 
@@ -62,7 +72,7 @@ The Linux tmux launcher accepts the same options on `start`, `restart` and `stat
 
 ## Upgrading an existing checkout
 
-Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. Rebuild with `pnpm install --frozen-lockfile` and `pnpm build` after updating the checkout. For a linked profile the original start command remains valid. To add the optional [independent Skill Manager](../packages/dsh-skill-manager/README.md) to an existing Windows profile, run `./scripts/dsh-superagent.ps1 install-skills -MultiProject` once before starting. Omit `-MultiProject` for a single repository. Never run `init` or `--from-default-profile` over an existing profile.
+Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. On Windows, run the same PowerShell start command after updating the checkout. On Linux, rebuild with `pnpm install --frozen-lockfile` and `pnpm build`. For a linked profile the original start command remains valid. To add the optional [independent Skill Manager](../packages/dsh-skill-manager/README.md) to an existing Windows profile, run `./scripts/dsh-superagent.ps1 install-skills -MultiProject` once before starting. Omit `-MultiProject` for a single repository. Avoid passing `--from-default-profile` to Harness for an existing profile.
 
 ```powershell
 # Existing multi-project profile
@@ -75,10 +85,9 @@ For a single project omit `-MultiProject`. The terminal status check returns hea
 
 ## One instance with several local projects
 
-After building, use PowerShell 7 from the checkout. Run `init` once, then `start` whenever you want to reopen the profile.
+Use PowerShell 7 from the checkout.
 
 ```powershell
-./scripts/dsh-superagent.ps1 init -MultiProject
 ./scripts/dsh-superagent.ps1 start -MultiProject
 ```
 

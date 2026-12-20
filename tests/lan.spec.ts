@@ -1,39 +1,6 @@
-import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
-import { join } from 'node:path'
+import type { NetworkInterfaceInfo } from 'node:os'
 import { expect, it } from 'vitest'
 import { isLanAddress, selectLanAddress } from '../src/lan.ts'
-
-it.skipIf(process.platform !== 'win32')('keeps PowerShell launches local unless opted in and passes the whole address to Harness', () => {
-  const root = mkdtempSync(join(tmpdir(), 'LAN profile '))
-  try {
-    const cli = join(root, 'node_modules/@deepseek-ai/dsh')
-    const script = join(root, 'scripts/dsh-superagent.ps1')
-    for (const dir of ['profiles/superagent-projects', 'lib', 'scripts', 'node_modules/@deepseek-ai/dsh/lib']) {
-      mkdirSync(join(root, dir), { recursive: true })
-    }
-    copyFileSync(join(import.meta.dirname, '../scripts/dsh-superagent.ps1'), script)
-    writeFileSync(join(root, 'lib/index.js'), '')
-    writeFileSync(join(cli, 'package.json'), '{"version":"test"}')
-    writeFileSync(join(cli, 'lib/bin.js'), 'console.log(JSON.stringify(process.argv.slice(2)))')
-    writeFileSync(join(root, 'scripts/lan.mjs'), "console.log(process.argv[2] ?? '10.1.2.3')")
-    const run = (...args: string[]) => spawnSync('pwsh', ['-NoProfile', '-File', script, 'start', '-MultiProject', ...args],
-      { env: { ...process.env, DSH_HOME: root }, encoding: 'utf8' })
-    const launch = (...args: string[]) => {
-      const result = run(...args)
-      expect(result.status, result.stderr).toBe(0)
-      return JSON.parse(result.stdout.trim().split('\n').at(-1)!)
-    }
-    const profile = ['--profile', 'superagent-projects']
-    expect(launch()).toEqual([...profile, '--no-open'])
-    expect(run('-BindAddress', '10.0.0.4').status).not.toBe(0)
-    expect(launch('-Lan')).toContain('10.1.2.3')
-    expect(launch('-Lan', '-BindAddress', '10.0.0.4', '-Port', '4289')).toEqual([
-      ...profile, '--patch', join(root, 'scripts/lan.patch.yml'), '--host', '10.0.0.4', '--port', '4289', '--no-open'
-    ])
-  } finally { rmSync(root, { recursive: true, force: true }) }
-}, 20_000)
 
 const entry = (address: string, internal = false) => ({ address, internal }) as NetworkInterfaceInfo
 const adapters = {
