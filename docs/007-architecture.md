@@ -321,8 +321,13 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
 | `src/app/projects.ts` | Mixed project catalog, source bindings, shared worker environment and fair scheduling |
 | `src/app/github-accounts.ts` | Global GitHub CLI identities and per-project repository validation |
+| `src/app/issue-provider.ts` | Local issue projection, shared remote cache lifecycle, retries and priority dispatch checks |
+| `src/app/jira-accounts.ts` | Jira identity registry, project discovery and bindings |
+| `src/app/jira-client.ts` | Read-only Jira Cloud and Data Center API, JQL scoping and paging |
+| `src/app/jira-secrets.ts` | Isolated profile credentials with Windows DPAPI or Unix owner-only files |
+| `src/app/jira-issues.ts` | Jira metadata, inert description rendering and membership reconciliation |
 | `src/app/github-issues.ts` | Persistent GitHub Issue snapshots, conditional refresh, incremental and history pagination, mandatory checks |
-| `src/app/github-sync.ts` | Shared GitHub Issue scheduling, account cooldown and reserved validation capacity |
+| `src/app/github-sync.ts` | Shared remote Issue scheduling, account cooldown and reserved validation capacity |
 | `src/app/template-library.ts` | Project and global workflow revisions, publication and managed skill resolution |
 | `src/app/workflows.ts` | Project templates, snapshots, DAG scheduling and durable worker handoffs |
 | `src/app/issues.ts` | Local issue management, conversation context, policy and channel delivery |
@@ -393,6 +398,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
+| `src/client/jira.tsx` | Jira account management, project discovery and JQL binding form |
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
 | `src/client/stages.tsx` | Project stage overrides, history and role/module binding editor |
 | `packages/panel-ui/workbench.tsx`, `workbench.css` | Shared responsive navigation, filters, badges and Harness theme tokens compiled into each plugin |
@@ -464,6 +470,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/timeline.spec.ts` | A Thread's pages and a Trigger's neighbours by time and then id, with every received Trigger's time in one form |
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/panel-issues.spec.tsx` | Local issue panel navigation and separate dispatch actions |
+| `tests/jira-issues.spec.ts` | Jira membership, scoped searches, identity and incremental cache tests |
 | `tests/github-issues.spec.ts` | Snapshot persistence, freshness, access control, pagination and scheduler regressions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |
 | `tests/panel-skills.spec.tsx` | Standalone skill panel, filters, import selection, risk confirmations and scope changes |

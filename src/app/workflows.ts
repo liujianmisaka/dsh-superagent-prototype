@@ -27,7 +27,7 @@ interface Run {
   definition?: Compiled; checkpoint?: string
   template: Template; revision: number
   id: string; request: string; requestFingerprint?: string; issue: Issue; instruction?: string; created: string; updated: string; templateRevision: number
-  state: 'planning' | 'approval' | 'running' | 'completed' | 'cancelled'; paused: boolean
+  state: 'planning' | 'approval' | 'running' | 'completed' | 'cancelled'; paused: boolean; jiraHold?: boolean
   promptRevision: number; stageRevision: number; policy: string; skills: Skills; model: RoleModel | null
   base: string; integrated: string; nodes: Node[]; draft: Task[]; approved?: string
 }
@@ -131,14 +131,14 @@ export class Workflows {
   }
   /** Summary only. Keep prompts, file data and stage outputs out of polling responses. */
   recent(onlyActive: boolean, offset: number) {
-    const rows = this.store.db.prepare(`SELECT id, issue, value ->> '$.issue.title' AS title,
+    const rows = this.store.db.prepare(`SELECT id, issue, value ->> '$.issue.title' AS title, value ->> '$.issue.jira.key' AS jiraKey,
       value ->> '$.template.name' AS name, value ->> '$.state' AS state, value ->> '$.updated' AS updated,
       value ->> '$.paused' AS paused, json_array_length(value,'$.nodes') AS total,
       (SELECT count(*) FROM json_each(workflow_run.value, '$.nodes') n WHERE n.value ->> '$.state' = 'done') AS done,
       EXISTS (SELECT 1 FROM json_each(workflow_run.value, '$.nodes') n WHERE n.value ->> '$.state' = 'blocked') AS blocked
       FROM workflow_run WHERE active >= ? ORDER BY rowid DESC LIMIT 11 OFFSET ?`).all(Number(onlyActive), offset)
     const items = rows.slice(0, 10).map(row => ({
-      id: String(row.id), issue: Number(row.issue), title: String(row.title), name: String(row.name), updated: String(row.updated),
+      id: String(row.id), issue: Number(row.issue), ...row.jiraKey && { jiraKey: String(row.jiraKey) }, title: String(row.title), name: String(row.name), updated: String(row.updated),
       state: row.paused && !['cancelled','completed'].includes(String(row.state)) ? 'paused' as const
         : row.blocked && row.state === 'running' ? 'blocked' as const : row.state as Run['state'],
       total: Number(row.total), done: Number(row.done),
@@ -184,12 +184,17 @@ export class Workflows {
         if (!saved || action.kind === 'start' && saved.revision !== action.revision || issue.revision !== action.issueRevision)
           throw new IssueConflict('Issue or template changed')
         this.available(issue)
+        this.issues.assertFree(id)
         if (this.issues.dispatchState(id) !== 'idle') throw new IssueConflict('This issue already has pending or running work')
         this.start(issue, saved, action, base!, definition)
       } else {
         const run = this.run(action.runId)
         if (run.issue.id !== id || !active(run) || run.revision !== action.revision) throw new IssueConflict('Workflow changed. Reload before editing.')
-        if (action.kind !== 'cancel' && action.kind !== 'pause') this.available(issue)
+        if (action.kind !== 'cancel' && action.kind !== 'pause') {
+          this.available(issue)
+          if (issue.jira && (issue.jira.externalId !== run.issue.jira?.externalId || issue.revision !== run.issue.revision))
+            throw new IssueConflict('Jira Issue changed since this plan was created. Cancel and preview a new plan.')
+        }
         if (this.issues.remote && (action.kind === 'confirm' || action.kind === 'approve') &&
           (issue.title !== run.issue.title || issue.body !== run.issue.body))
           throw new IssueConflict('GitHub Issue changed since this plan was created. Cancel and preview a new plan.')
@@ -201,7 +206,7 @@ export class Workflows {
     return { ok: true }
   }
   private available(issue: Issue) {
-    if (issue.state !== 'open' || !this.issues.enabled()) throw new IssueConflict('Open the issue and enable dispatch first')
+    if (!this.issues.canDispatch(issue)) throw new IssueConflict('Open the issue and enable dispatch first')
   }
   private start(issue: Issue, saved: SavedTemplate, action: Extract<WorkflowAction, { kind: 'start' | 'launch' }>, base: string, definition?: Compiled) {
     const auto = action.kind === 'start' && action.auto
@@ -217,7 +222,7 @@ export class Workflows {
       revision: 0, templateRevision: saved.revision, template, state: auto ? 'planning' : 'approval', paused: false,
       promptRevision: prompt.revision, stageRevision: stages.revision, policy: policyVersion(settings), skills, model: settings.executor.model,
       base, integrated: base, draft: auto || definition ? [] : template.tasks,
-      nodes: definition ? definition.nodes.map(queued) : auto ? [{ id: 'planner', title: 'Plan #' + issue.id, role: template.planner, contract: 'plan.v1',
+      nodes: definition ? definition.nodes.map(queued) : auto ? [{ id: 'planner', title: 'Plan ' + (issue.jira?.key ?? '#' + issue.id), role: template.planner, contract: 'plan.v1',
         dependsOn: [], acceptance: ['Produce an actionable dependency graph for the issue'], writes: [], attempts: [], state: 'queued' }] : [] })
   }
   private stop(node: Node) {
@@ -225,6 +230,7 @@ export class Workflows {
     if (ticket && !ticket.ended) this.engine.stopTicket(ticket.id, 'Workflow cancelled or superseded')
   }
   private transition(run: Run, action: Exclude<WorkflowAction, { kind: 'start' | 'launch' | 'save' }>) {
+    delete run.jiraHold
     if (action.kind === 'cancel') {
       for (const node of run.nodes) if (node.state !== 'done') {
         this.stop(node)
@@ -295,7 +301,7 @@ export class Workflows {
     const thread = 'workflow-' + run.id + '-' + node.id + '-' + attempt
     const id = key('local', thread)
     const at = now()
-    const text = 'Workflow #' + run.issue.id + ' / ' + node.id + ': ' + node.title + '\nUse your role, stage input and output contract in the workflow instructions.'
+    const text = 'Workflow ' + (run.issue.jira?.key ?? '#' + run.issue.id) + ' / ' + node.id + ': ' + node.title + '\nUse your role, stage input and output contract in the workflow instructions.'
     if (this.engine.receive({ id, source: 'local', actor: { source: 'local', id: 'operator' }, addressed: 'direct', human: true,
       at, text, threads: [{ source: 'local', id: thread }], meta: { message: thread, number: String(run.issue.id), localBase: run.integrated } }) !== 'stored')
       throw new IssueConflict('Workflow dispatch refused')
@@ -305,6 +311,30 @@ export class Workflows {
     this.store.set(KV.workflows.binding(decision.ticketId), binding(run, node, decision.ticketId))
     node.attempts.push({ ticket: decision.ticketId, base: run.integrated, started: at })
     node.state = 'running'
+  }
+  /** Check Jira again before each batch, including after a restart or an agent handoff. */
+  private async checkBatch(id: string) {
+    const run = this.run(id)
+    if (!run.issue.jira || !active(run) || run.state === 'approval' || run.paused || this.store.settings().paused) return true
+    const busy = run.nodes.filter(n => n.state === 'running' || n.state === 'delivered')
+    if (busy.length >= run.template.parallelism || !run.nodes.some(n => n.state === 'queued' &&
+      n.dependsOn.every(dep => run.nodes.some(other => other.id === dep && other.state === 'done')) &&
+      !busy.some(other => overlaps(n.writes, other.writes)))) return true
+    let verified = false
+    try {
+      await this.issues.remote!.refresh(run.issue.id, true)
+      const issue = this.issues.issue(run.issue.id)
+      verified = issue.revision === run.issue.revision && issue.jira?.externalId === run.issue.jira.externalId &&
+        this.issues.canDispatch(issue)
+    } catch { /* Failure must never authorize scheduled work. */ }
+    const current = this.run(id)
+    if (current.revision !== run.revision) return false
+    if (!verified) {
+      current.paused = true
+      current.jiraHold = true
+      this.store.atomic(() => this.save(current))
+    }
+    return verified
   }
   private schedule(id: string) {
     this.store.atomic(() => {
@@ -321,7 +351,7 @@ export class Workflows {
       if (run.state === 'running' && run.nodes.every(node => node.state === 'done')) {
         run.state = 'completed'
         changed = true
-      } else if (!run.paused && !this.store.settings().paused && this.issues.enabled() && this.issues.issue(run.issue.id).state === 'open') {
+      } else if (!run.paused && !this.store.settings().paused && this.issues.canDispatch(this.issues.issue(run.issue.id))) {
         const busy = run.nodes.filter(node => node.state === 'running' || node.state === 'delivered')
         for (const node of run.nodes) {
           if (busy.length >= run.template.parallelism) break
@@ -371,7 +401,7 @@ export class Workflows {
           this.save(fresh)
         })
       }
-      this.schedule(id)
+      if (this.issues.provider.name !== 'Jira' || await this.checkBatch(id)) this.schedule(id)
     }
   }
 }

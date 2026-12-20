@@ -364,3 +364,113 @@ it('uses one scheduler for approved GitHub and local plans, revalidates remote s
   expect(await status()).toMatchObject({ state: 'completed', completed: 1 })
   expect(host.projects!.view(key).running).toBe(0)
 }, 60000)
+
+it('binds read-only Jira to two checkouts, checks identity and JQL on every launch, and preserves local approvals', async () => {
+  let login = 'test-user', status = 'Ready', description = 'Original', inScope = true, offline = false, failRead = 0
+  const project = { id: '456', key: 'APP', name: 'Editor' }
+  const row = () => ({ id: '789', key: 'APP-12', fields: {
+    project, summary: 'Test Jira', description, updated: '2026-05-01T12:00:00.000+0000',
+    status: { name: status, statusCategory: { key: 'new' } }, issuetype: { name: 'Task' },
+  } })
+  const paths: string[] = []
+  const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    paths.push(path)
+    if (offline) throw new Error('sensitive')
+    if (init?.method === 'POST' && path === '/jira/rest/api/2/search') {
+      const items = inScope ? [row()] : []
+      return Response.json({ startAt: 0, total: items.length, issues: items })
+    }
+    if (init?.method !== 'GET') throw new Error('No Jira writes')
+    if (path.endsWith('/myself')) return Response.json({ key: login, displayName: 'Tester' })
+    if (path.endsWith('/project')) return Response.json([project])
+    if (path.endsWith('/project/APP')) return Response.json(project)
+    if (path.endsWith('/issue/789')) {
+      if (failRead > 0 && --failRead === 0) return Response.json({}, { status: 503 })
+      return Response.json(row())
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    const account = (body: object) => host.api('POST', 'projects/jira/accounts', body)
+    const token = 'test-only-jira-secret'
+    const addAccount = { kind: 'add', site: 'https://example.org/jira/', deployment: 'dc', name: 'Team', token }
+    expect((await account({ ...addAccount, site: 'http://example.org' })).status).toBe(400)
+    expect(paths).toEqual([])
+    const added = await account(addAccount)
+    expect(added).toMatchObject({ status: 200, body: { login: 'Tester' } })
+    const id = String(added.body.id)
+    expect((await account({ kind: 'check', id })).status).toBe(200)
+    expect((await account({ kind: 'rotate', id, token })).status).toBe(200)
+    expect((await host.api('POST', 'projects/jira/discover', { accountId: id, offset: 0 })).body).toEqual({ items: [project], more: false })
+    const jira = { key: 'APP', accountId: id, jql: 'component = Editor', statuses: ['Ready'] }
+    const bind = await host.api('POST', 'projects', { name: 'App', path: repo, jira })
+    expect(bind.status).toBe(200)
+    const first = String(bind.body.id)
+    expect((await account({ kind: 'remove', id })).status).toBe(400)
+    expect((await create('Keep local')).body.id).toBe(1)
+    expect((await host.api('PUT', 'projects/source', { github: null, jira })).body.restartRequired).toBe(true)
+    await host.stop()
+    host = await startRuntime(undefined, repo, state)
+    const catalog = (await host.api('GET', 'state')).body.projects
+    expect(JSON.stringify(catalog)).not.toContain(token)
+    expect(catalog).toMatchObject({ jiraAccounts: [{ login: 'Tester' }], items: [{ jira }, { jira }] })
+    const runtime = host.projects!.runtime(first)!
+    for (const project of ['default', first]) {
+      const response = await host.api('GET', 'issues', undefined, project)
+      expect(response.body.sync).toMatchObject({ refreshing: true })
+      await vi.waitFor(() => expect(host.projects!.runtime(project)!.issues!.list('', '', 0).items)
+        .toMatchObject([{ id: 1, jira: { key: 'APP-12' } }]), { timeout: 10000 })
+    }
+    expect(await host.runTool(runtime.masterId, 'workflow_status', { issueId: 1 })).toMatchObject({ jira: { externalId: '789' } })
+    expect((await create('invalid', first)).status).toBe(409)
+    const launch = () => host.api('POST', 'issues/1/workflow', { kind: 'launch', reference: 'builtin:analysis@1',
+      requestId: crypto.randomUUID(), issueRevision: runtime.issues!.issue(1).revision, generation: runtime.workflows!.library.generation() }, first)
+    const change = (kind: string) => {
+      const run = runtime.workflows!.view(1).run!
+      return host.api('POST', 'issues/1/workflow', { kind, revision: run.revision, runId: run.id }, first)
+    }
+    const send = () => host.api('POST', 'issues/1', { action: { kind: 'send', revision: 1, text: '' }, requestId: crypto.randomUUID() }, 'default')
+    expect((await launch()).status).toBe(200)
+    expect(runtime.workflows!.view(1).run!.state).toBe('approval')
+    expect((await send()).body.error).toMatch(/another project/)
+    description = 'Changed'
+    expect((await change('confirm')).status).toBe(409)
+    expect(runtime.store.tickets.open()).toHaveLength(0)
+    offline = true
+    expect((await change('pause')).status).toBe(200)
+    expect((await change('cancel')).status).toBe(200)
+    expect((await launch()).status).not.toBe(200)
+    offline = false
+    status = 'Not Ready'
+    expect((await launch()).status).toBe(409)
+    expect((await launch()).status).toBe(409)
+    inScope = false
+    expect((await launch()).status).not.toBe(200)
+    expect(runtime.issues!.list('', '', 0).items).toHaveLength(0)
+    status = 'Ready'; description = 'Original'; inScope = true
+    expect((await launch()).status).toBe(409)
+    expect((await launch()).status).toBe(200)
+    failRead = 2 // The confirmation succeeds but the next batch cannot verify Jira.
+    expect((await change('confirm')).status).toBe(200)
+    await runtime.idle()
+    expect(runtime.workflows!.view(1).run).toMatchObject({ paused: true, jiraHold: true })
+    expect(runtime.store.tickets.open()).toHaveLength(0)
+    expect((await change('resume')).status).toBe(200)
+    await runtime.idle()
+    const ticket = runtime.workflows!.view(1).run!.nodes[0]!.attempts[0]!.ticket
+    await vi.waitFor(() => expect(host.agents.has('worker-' + ticket)).toBe(true), { timeout: 10000 })
+    await host.runTool('worker-' + ticket, 'orchestrator_report', { state: 'ready',
+      summary: JSON.stringify({ summary: 'Reviewed', recommendations: [] }) })
+    await runtime.idle()
+    expect(runtime.workflows!.view(1).run!.state).toBe('completed')
+    expect((await send()).status).toBe(200)
+    expect((await launch()).status).toBe(409)
+    login = 'another-user'
+    expect((await account({ kind: 'check', id })).status).toBe(400)
+    expect(fetchMock.mock.calls.every(([, init]) => new Headers(init?.headers).get('Authorization') === 'Bearer ' + token)).toBe(true)
+    expect(paths.filter(p => p.endsWith('/issue/789')).length).toBeGreaterThan(5)
+    expect(paths.every(path => /^\/jira\/rest\/api\/2\/(myself|project(\/APP)?|search|issue\/789)$/.test(path))).toBe(true)
+  } finally { vi.unstubAllGlobals() }
+}, 90000)

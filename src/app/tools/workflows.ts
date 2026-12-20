@@ -123,18 +123,18 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
     }),
     tool({
       name: 'workflow_status',
-      description: 'List issues, or pass issueId for its latest run, history and approval state. Select runId for a historical run and node for paginated results. Read-only.',
-      schema: z.strictObject({ issueId: revision.optional(), runId: z.string().uuid().optional(), node: z.string().min(1).max(180).optional(), ...page }),
+      description: 'List issues (query by title or Jira key, use the returned numeric id), or pass issueId for its latest run, history and approval state. Select runId for a historical run and node for paginated results. Read-only.',
+      schema: z.strictObject({ issueId: revision.optional(), query: z.string().trim().max(200).optional(), runId: z.string().uuid().optional(), node: z.string().min(1).max(180).optional(), ...page }),
       execute: async args => {
         if (!args.issueId) {
           if (args.runId || args.node) throw new Error('Select an issueId first')
-          const result = await issues.browse('', '', args.offset)
+          const result = await issues.browse(args.query ?? '', '', args.offset)
           return { items: result.items, ...result.sync && { sync: result.sync }, next_offset: result.more ? args.offset + result.items.length : null }
         }
         await issues.remote?.read(args.issueId)
-        const { id, title, revision, state } = issues.issue(args.issueId)
+        const { id, title, revision, state, jira } = issues.issue(args.issueId)
         const { run, history } = workflows.view(id, args.runId)
-        const issue = { issueId: id, title, issueRevision: revision, issueState: state, ...issues.remote && { sync: issues.remote.status(id) } }
+        const issue = { issueId: id, title, issueRevision: revision, issueState: state, ...jira && { jira }, ...issues.remote && { sync: issues.remote.status(id) } }
         if (args.node) {
           const node = run?.nodes.find(n => n.id === args.node)
           if (!node || !run) throw new Error('Unknown run node')

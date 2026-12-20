@@ -1,5 +1,7 @@
 /** Project selection is local to this panel. Each mounted provider keeps its original request scope. */
 import { useEffect, useState } from 'react'
+import { JiraAccountsPanel, JiraBinding } from './jira.tsx'
+import type { JiraTarget } from '../app/jira-client.ts'
 import type { AccountChange } from '../app/github-accounts.ts'
 import type { StateView } from './api.ts'
 import { Button, Input, Tag } from './controls.tsx'
@@ -113,7 +115,14 @@ function ProjectForm({ projects, existing, saving, done }: {
   const zh = t('lang') === 'zh'
   const [path, setPath] = useState(existing?.path ?? '')
   const [alias, setAlias] = useState(''), [ref, setRef] = useState('')
-  const [github, setGithub] = useState(!!existing?.github)
+  const [provider, setProvider] = useState(existing?.jira ? 'jira' : existing?.github ? 'github' : 'local')
+  const github = provider === 'github'
+  const [binding, configure] = useState<JiraTarget>(() => {
+    const previous = existing?.jira
+    return { accountId: previous?.accountId ?? '', key: previous?.key ?? '', jql: previous?.jql ?? '', statuses: previous?.statuses ?? [] }
+  })
+  const jira = provider === 'jira' ? { ...binding, accountId: binding.accountId ||
+    (projects.jiraAccounts?.length === 1 ? projects.jiraAccounts[0]!.id : '') } : undefined
   const [account, setAccount] = useState(existing?.github?.accountId)
   const [manual, setManual] = useState(existing?.github?.repository ?? '')
   const [error, setError] = useState('')
@@ -129,6 +138,7 @@ function ProjectForm({ projects, existing, saving, done }: {
   const repository = origin?.repository === null ? manual.trim() : origin?.repository
   const accountId = account ?? (projects.accounts.length === 1 ? projects.accounts[0]!.id : '')
   const ready = !!root && !duplicate && (!!existing || (!!name && !nameTaken && name.length <= 80)) &&
+    (!jira || (!!jira.key.trim() && projects.jiraAccounts?.some(a => a.id === jira.accountId))) &&
     (!github || (!!repository && projects.accounts.some(a => a.id === accountId)))
   const save = useAction(async () => {
     if (!ready) return
@@ -137,10 +147,10 @@ function ProjectForm({ projects, existing, saving, done }: {
     const target = github && repository ? { accountId, repository } : undefined
     try {
       if (existing) {
-        await call('PUT projects/source', { body: { github: target ?? null } })
+        await call('PUT projects/source', { body: jira ? { jira } : { github: target ?? null } })
         done()
       } else {
-        const result = await call('POST projects', { body: { name, path: root, ref: ref.trim() || 'HEAD', github: target } })
+        const result = await call('POST projects', { body: { name, path: root, ref: ref.trim() || 'HEAD', github: target, jira } })
         done(result.id)
       }
     } catch (failure) { setError(projectError(failure, zh)) }
@@ -160,9 +170,9 @@ function ProjectForm({ projects, existing, saving, done }: {
         'Already registered. Select ' + duplicate.name + ' and choose Configure source.'}</p> : <>
         <div className="dt-filters">
           <label className="dt-field">{zh ? 'Issue 来源' : 'Issue source'}
-            <select className="dt-select" aria-label={zh ? 'Issue 来源' : 'Issue source'} value={github ? 'github' : 'local'}
-              onChange={e => setGithub(e.target.value === 'github')}>
-              <option value="local">{t('tab.issues')}</option><option value="github">GitHub Issue</option>
+            <select className="dt-select" aria-label={zh ? 'Issue 来源' : 'Issue source'} value={provider}
+              onChange={e => setProvider(e.target.value)}>
+              <option value="local">{t('tab.issues')}</option><option value="github">GitHub Issue</option><option value="jira">Jira Issue</option>
             </select>
           </label>
           {github && (projects.accounts.length ? <label className="dt-field">{zh ? '绑定账号' : 'Bound account'}
@@ -172,6 +182,7 @@ function ProjectForm({ projects, existing, saving, done }: {
             </select>
           </label> : <span className="dt-hint">{zh ? '请先在上方「GitHub 账号」中添加账号。' : 'Register a GitHub account above first.'}</span>)}
         </div>
+        {jira && <JiraBinding projects={projects} value={jira} change={configure} />}
         {github && !origin && <span role="status" className="dt-hint">{root ? zh ? '正在识别 GitHub 仓库…' : 'Detecting GitHub repository…' :
           zh ? '填写目录后，将从 Git 的 origin 自动识别仓库。' : 'Enter the checkout path to detect the GitHub repository from origin.'}</span>}
         {origin?.error && <div className="dt-filters">
@@ -203,7 +214,7 @@ function ProjectForm({ projects, existing, saving, done }: {
         </details>}
         {!existing && (nameTaken || name.length > 80) && <p role="alert" className="dt-error">{zh ? '名称重复或过长，请在可选设置中修改项目名称。' :
           'Choose a shorter, unique project name under Optional settings.'}</p>}
-        {existing && <p className="dt-hint">{zh ? '请先结束未完成的任务。来源变更在重启后生效，本地与 GitHub 各自保存 Issue、设置和运行历史。' :
+        {existing && <p className="dt-hint">{zh ? '请先结束未完成的任务。来源变更在重启后生效，各来源独立保存 Issue、设置和运行历史。' :
           'Finish active work first. Changes apply on restart. Each source keeps its own issues, settings and run history.'}</p>}
         {error && <p role="alert" className="dt-error">{error}</p>}
         <div className="dt-filters"><Button type="submit" variant="primary" disabled={save.busy || !ready}>
@@ -219,6 +230,7 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
   const { reload } = usePanelData()
   const zh = t('lang') === 'zh'
   const [managing, manage] = useState(false), [binding, bind] = useState(false)
+  const [jiraOpen, showJira] = useState(false)
   const [adding, toggle] = useState(false), [submitting, saving] = useState(false)
   const [confirm, ask] = useState(false), [problem, report] = useState('')
   const [limit, edit] = useState<string>()
@@ -245,13 +257,13 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
         value={query} onChange={e => search(e.target.value)} />
     </div>
     <div className="dt-project-catalog">
-      {projects.items.filter(item => [item.name, item.path, item.github?.repository].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+      {projects.items.filter(item => [item.name, item.path, item.github?.repository, item.jira?.key, item.jira?.projectName].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
         .map(item => <button key={item.id} type="button" disabled={busy} aria-current={current.id === item.id ? 'true' : undefined}
           onClick={() => select(item.id)}>
-          <strong>{item.name} · {item.github ? 'GitHub' : t('tab.issues')}</strong>
+          <strong>{item.name} · {item.jira ? 'Jira' : item.github ? 'GitHub' : t('tab.issues')}</strong>
           <span>{t('projects.load', { running: item.running, limit: item.limit, queued: item.queued })}
             {!item.configured ? ' · ' + t('healthCode.setupPending') : item.paused ? ' · ' + t('projects.paused') : ''}</span>
-          <small>{item.path} · {item.ref}{item.github && ' · ' + item.github.repository + ' · @' + item.github.login}</small>
+          <small>{item.path} · {item.ref}{item.jira && ' · ' + item.jira.key + ' · ' + item.jira.projectName}{item.github && ' · ' + item.github.repository + ' · @' + item.github.login}</small>
         </button>)}
     </div>
     <strong>{current.name}</strong>
@@ -265,7 +277,8 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
       {current.id !== 'default' && <Button disabled={busy} aria-expanded={confirm} onClick={() => { report(''); ask(!confirm) }}>
         {zh ? '移除项目' : 'Remove project'}
       </Button>}
-      <Button aria-expanded={managing} onClick={() => manage(!managing)}>{zh ? 'GitHub 账号' : 'GitHub accounts'}</Button>
+      <Button aria-expanded={managing} onClick={() => { showJira(false); manage(!managing) }}>{zh ? 'GitHub 账号' : 'GitHub accounts'}</Button>
+      <Button aria-expanded={jiraOpen} onClick={() => { manage(false); showJira(!jiraOpen) }}>{zh ? 'Jira 账号' : 'Jira accounts'}</Button>
       <form className="dt-filters dt-global-limit" onSubmit={event => { event.preventDefault(); void save.run() }}>
         <span className="dt-hint">{t('projects.total', { running: projects.running, queued: projects.queued })}</span>
         <label>{t('projects.limit')} <Input aria-label={t('projects.limit')} disabled={save.busy} type="number" required
@@ -286,6 +299,7 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
         <Button disabled={busy} variant="outline" onClick={() => remove.run()}>{zh ? '确认移除项目' : 'Confirm project removal'}</Button>
       </div>
     </div>}
+    {jiraOpen && <JiraAccountsPanel projects={projects} />}
     {managing && <Accounts projects={projects} />}
     {binding && <div hidden={confirm}><ProjectForm saving={saving} key="bind" projects={projects} existing={current} done={() => { bind(false); notify(t('saved')); void reload() }} /></div>}
     {adding && <div hidden={confirm}><ProjectForm saving={saving} key="add" projects={projects} done={id => { if (id) select(id) }} /></div>}

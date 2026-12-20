@@ -429,3 +429,50 @@ it('keeps cached rows and draft instructions visible until a reader accepts list
     ['issues/sync', { kind: 'search', query: 'legacy' }], ['issues/sync', { kind: 'history' }],
   ])
 })
+
+it('selects Jira with a project key and JQL without trying to identify a GitHub origin', async () => {
+  server.setup.local = true
+  server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0,
+    jiraAccounts: [{ id: 'jira', site: 'https://example.atlassian.net', deployment: 'cloud', name: 'Team', login: 'A' }],
+    items: [{ id: 'default', name: 'Default', github: undefined, restartRequired: false, path: '/repo', ref: 'HEAD',
+      limit: 3, running: 0, queued: 0, paused: false, configured: true }] }
+  await mount()
+  await click('项目与账号')
+  await click('Jira 账号')
+  await click('验证登录')
+  expect(text()).toContain('登录验证成功')
+  await click('配置来源')
+  await type(field<HTMLSelectElement>('Issue 来源'), 'jira')
+  await click('读取项目')
+  await type(field<HTMLSelectElement>('可用项目'), 'APP')
+  await type(document.querySelector<HTMLInputElement>('input[placeholder^="component"]')!, 'labels = bug')
+  await click(zh.save)
+  expect(server.requests.find(r => r.path === 'projects/source')?.body).toMatchObject({
+    jira: { accountId: 'jira', key: 'APP', jql: 'labels = bug' },
+  })
+  expect(server.requests.some(r => r.path === 'projects/detect')).toBe(false)
+})
+
+it('shows Jira metadata and inert text with one local dispatch panel and no remote edits', async () => {
+  server.setup.local = true
+  server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0, items: [
+    { id: 'default', name: 'Demo', github: undefined, jira: { accountId: 'a', site: 'https://example.org', projectId: '13',
+      key: 'APP', projectName: 'Application', jql: '', statuses: [] }, restartRequired: false, path: '/demo', ref: 'HEAD',
+      limit: 3, running: 0, queued: 0, paused: false, configured: true },
+  ] }
+  const issue = { id: 1, title: 'Jira check', state: 'open' as const, revision: 1, updated: '2026-01-01',
+    jira: { externalId: '31', key: 'APP-3', url: 'https://example.org/browse/APP-3', status: 'Ready', type: 'Story', category: 'new',
+      labels: ['a'], components: [], versions: [], subtasks: [], dispatchable: true } }
+  server.issue = { dispatch: 'idle', thread: 'local', issue: { ...issue, body: '<img src=x onerror=alert(1)>' },
+    tickets: [], more: false, messages: [], pending: false }
+  server.issueList = { items: [{ ...issue, agent: 'none' }], more: false }
+  at({ page: 'issues', id: '1' })
+  await mount()
+  expect(text()).toContain('APP-3')
+  expect(text()).toContain('Ready')
+  expect(document.querySelector('a[href="https://example.org/browse/APP-3"]')).toBeTruthy()
+  expect(document.querySelector('article img')).toBeNull()
+  expect(document.querySelectorAll('.dt-dispatch textarea')).toHaveLength(1)
+  expect(text()).not.toContain(zh['issues.comment'])
+  expect(text()).not.toContain(zh['issues.create'])
+})

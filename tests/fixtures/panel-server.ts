@@ -337,9 +337,11 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   } },
   'POST projects/detect': { body: true, answer: ({ body }) => ({ repository: body.path === '/repo' ? 'org/demo' : null }) },
   'POST projects/accounts': { body: true, answer: () => ({ id: 'account', login: 'test-agent' }) },
+  'POST projects/jira/accounts': { body: true, answer: () => ({ id: 'jira', login: 'Jira User' }) },
+  'POST projects/jira/discover': { body: true, answer: () => ({ items: [{ key: 'APP', id: '10', name: 'Example' }], more: false }) },
   'PUT projects/source': { body: true, answer: () => ({ restartRequired: true }) },
   'POST projects': { body: true, answer: ({ body }) => {
-    server.projects?.items.push({ ...body, github: body.github && { ...body.github, login: 'test-agent' }, restartRequired: false, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
+    server.projects?.items.push({ ...body, jira: body.jira && { jql: '', statuses: [], site: 'https://example.atlassian.net', projectId: '10', projectName: 'Example', ...body.jira }, github: body.github && { ...body.github, login: 'test-agent' }, restartRequired: false, id: 'second', limit: 3, running: 0, queued: 0, paused: false, configured: true })
     return { id: 'second' }
   } },
   'PUT projects/limit': { body: true, answer: ({ body }) => body },

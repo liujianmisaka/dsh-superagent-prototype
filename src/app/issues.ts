@@ -1,5 +1,7 @@
 /** Single-operator issues share the orchestrator connection so dispatch and its source message commit together. */
-import { GithubIssues, issueNumber, type GithubCacheOptions, type SyncStatus } from './github-issues.ts'
+import { GithubIssues, type GithubCacheOptions } from './github-issues.ts'
+import { JiraIssues, type JiraCacheOptions, type JiraReference } from './jira-issues.ts'
+import { IssueProvider, type RemoteIssues, type SyncStatus } from './issue-provider.ts'
 import { z } from 'zod'
 import { key, latestAssignment, type Engine, type OutboundMessage, type Ticket } from '../core/index.ts'
 import { ticketStage } from '../core/stage.ts'
@@ -25,7 +27,7 @@ const request = z.object({ requestId: z.string().min(1).max(100), action })
 export type IssueRequest = z.infer<typeof request>
 type AgentState = 'none' | 'pending' | 'planning' | 'approval' | 'running' | 'queued' | 'paused' | 'completed'
   | 'failed' | 'blocked' | 'attention' | 'cancelled' | 'waiting' | 'ended'
-export interface Issue { id: number; title: string; body: string; state: 'open' | 'closed'; revision: number; updated: string }
+export interface Issue { jira?: JiraReference; id: number; title: string; body: string; state: 'open' | 'closed'; revision: number; updated: string }
 interface Message { id: string; author: string; text: string; at: string; kind: string; triggerId: string | null }
 /** The client must refresh its issue or choose a different operation. */
 export class IssueConflict extends Error {}
@@ -57,10 +59,14 @@ export function bindLocalStore(store: Store, repository?: string): void {
 
 /** Local issue persistence and Source adapter for a single deployment. */
 export class LocalIssues {
-  readonly remote?: GithubIssues
+  readonly provider: IssueProvider
+  readonly remote?: RemoteIssues
   constructor(private readonly store: Store, private readonly commands: Commands,
-    private readonly host: { scope?: string; github?: GithubCacheOptions; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
+    private readonly host: { scope?: string; github?: GithubCacheOptions; jira?: JiraCacheOptions; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
+    if (host.jira && host.github) throw new IssueConflict('Choose one Issue provider')
+    if (host.jira) this.remote = new JiraIssues(store, host.jira)
     if (host.github) this.remote = new GithubIssues(store, commands, host.github)
+    this.provider = this.remote ?? new IssueProvider(store)
   }
 
   async browse(query: string, state: string, offset: number) {
@@ -72,19 +78,10 @@ export class LocalIssues {
     return this.detail(id, offset)
   }
 
-  private rows(query: string, state: string, offset: number) {
-    const exact = this.remote && issueNumber(query)
-    if (exact) return this.store.db.prepare("SELECT id,title,state,revision,updated FROM local_issue WHERE id=? AND (?='' OR state=?) LIMIT 1 OFFSET ?")
-      .all(exact, state, state, offset)
-    return this.store.db.prepare(`SELECT id,title,state,revision,updated FROM local_issue
-      WHERE (?='' OR state=?) AND (instr(lower(title),lower(?)) OR CAST(id AS TEXT)=?) ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
-      .all(state, state, query, query.replace(/^#/, ''), offset)
-  }
-
   list(query: string, state: string, offset: number) {
-    const status = this.sync(issueNumber(query))
+    const status = this.sync(this.provider.exact(query))
     if (status.sync?.blocked) return { items: [], more: false, ...status }
-    const rows = this.rows(query, state, offset) as unknown as Omit<Issue, 'body'>[]
+    const rows = this.provider.rows(query, state, offset) as unknown as Omit<Issue, 'body'>[]
     // Only project the newest run's status. Never hydrate whole workflow snapshots or refresh each remote issue.
     const latest = this.store.db.prepare(`SELECT active, value ->> '$.state' AS state, value ->> '$.updated' AS updated,
       value ->> '$.paused' AS paused, EXISTS (SELECT 1 FROM json_each(workflow_run.value, '$.nodes') n
@@ -93,7 +90,7 @@ export class LocalIssues {
     const items = rows.slice(0, 50).map(row => {
       const run = latest.get(row.id)
       const agent = this.agentStatus(row.id, run)
-      return { ...row, agent }
+      return { ...row, ...this.provider.metadata(row.id), agent }
     })
     return { items, more: rows.length > 50, ...status }
   }
@@ -109,7 +106,7 @@ export class LocalIssues {
       if (run.blocked) return 'blocked'
       return run.state === 'planning' ? 'planning' : 'running'
     }
-    const threads = [this.store.threads.get('local:' + id), this.remote && this.store.threads.get('github:' + id)]
+    const threads = [this.store.threads.get('local:' + id), this.provider.githubThreads ? this.store.threads.get('github:' + id) : undefined]
     if (threads.some(thread => thread?.evaluating || thread?.pending.length)) return 'pending'
     let last: Ticket | undefined
     for (const thread of threads) for (const key of thread?.subscriptions ?? []) {
@@ -127,10 +124,16 @@ export class LocalIssues {
     return last.ended?.outcome === 'completed' || last.ended?.outcome === 'merged' ? 'completed' : 'ended'
   }
   enabled(): boolean { return this.host.enabled() && !!allowedSender(this.store.settings(), actor) }
+  canDispatch(issue: Issue) {
+    return issue.state === 'open' && this.enabled() && this.provider.dispatchable(issue.id)
+  }
+  assertFree(id: number) {
+    this.provider.assertFree(id)
+  }
   issue(id: number): Issue {
     const issue = this.store.db.prepare('SELECT * FROM local_issue WHERE id=?').get(id)
     if (!issue) throw new IssueConflict('Issue not found')
-    return issue as unknown as Issue
+    return { ...issue as unknown as Issue, ...this.provider.metadata(id) }
   }
   private messages(id: number, offset: number, limit: number) {
     return this.store.db.prepare('SELECT * FROM local_message WHERE issue=? ORDER BY rowid DESC LIMIT ? OFFSET ?')
@@ -139,7 +142,7 @@ export class LocalIssues {
   /** Called inside the same transaction as dispatch so concurrent panel requests cannot start competing work. */
   dispatchState(id: number): 'idle' | 'pending' | 'direct' | 'workflow' {
     if (this.store.db.prepare('SELECT 1 FROM workflow_run WHERE issue=? AND active=1').get(id)) return 'workflow'
-    const threads = [this.store.threads.get('local:' + id), this.remote && this.store.threads.get('github:' + id)]
+    const threads = [this.store.threads.get('local:' + id), this.provider.githubThreads ? this.store.threads.get('github:' + id) : undefined]
     if (threads.some(thread => thread?.evaluating || thread?.pending.length)) return 'pending'
     const live = threads.some(thread => thread?.subscriptions.some(ticket => {
       const work = this.store.tickets.get(ticket)
@@ -150,7 +153,7 @@ export class LocalIssues {
   detail(id: number, offset = 0) {
     const issue = this.issue(id)
     const thread = this.store.threads.get('local:' + id)
-    const github = this.remote && this.store.threads.get('github:' + id)
+    const github = this.provider.githubThreads ? this.store.threads.get('github:' + id) : undefined
     const tickets = [...new Set([...thread?.subscriptions ?? [], ...github?.subscriptions ?? []])].flatMap(ticketId => {
       const ticket = this.store.tickets.get(ticketId)
       if (!ticket) return []
@@ -196,7 +199,7 @@ export class LocalIssues {
     const previous = prior()
     if (previous) return previous
     if (this.remote) {
-      if (action.kind !== 'send' || !id) throw new IssueConflict('Manage this issue on GitHub')
+      if (action.kind !== 'send' || !id) throw new IssueConflict('Manage this issue on ' + this.remote.name)
       await this.remote.refresh(id, true)
     }
     const base = action.kind === 'send' ? await localBase(this.commands) : undefined
@@ -211,9 +214,10 @@ export class LocalIssues {
         if ('revision' in action && action.revision !== issue.revision) throw new IssueConflict('Issue changed. Reload before submitting.')
         if (action.kind === 'comment' || action.kind === 'send') {
           const send = action.kind === 'send'
-          if (send && (issue.state !== 'open' || !this.host.enabled() || !allowedSender(this.store.settings(), actor)))
+          if (send && !this.canDispatch(issue))
             throw new IssueConflict('Dispatch requires an open issue, the local source and an allowed operator')
           if (send) {
+            this.assertFree(issue.id)
             const state = this.dispatchState(issue.id)
             if (state === 'workflow' || state === 'pending')
               throw new IssueConflict('This issue already has a pending request or active workflow')
@@ -225,7 +229,7 @@ export class LocalIssues {
           }
           const message = key('local-message', ...this.host.scope ? [this.host.scope] : [], requestId)
           const triggerId = send ? key('local', message) : null
-          const text = action.text || [issue.title, issue.body].filter(Boolean).join('\n\n')
+          const text = action.text || [issue.jira ? issue.jira.key + ' ' + issue.title : issue.title, issue.body].filter(Boolean).join('\n\n')
           db.prepare('INSERT INTO local_message VALUES(?,?,?,?,?,?,?)').run(message, issue.id, actor.id, text, now, action.kind, triggerId)
           if (triggerId) {
             const number = String(issue.id)
@@ -241,7 +245,7 @@ export class LocalIssues {
           db.prepare('UPDATE local_issue SET state=?, revision=revision+1 WHERE id=?').run(action.kind === 'close' ? 'closed' : 'open', issue.id)
         }
         if (!this.remote) db.prepare('UPDATE local_issue SET updated=? WHERE id=?').run(now, issue.id)
-        if (this.store.threads.get('local:' + issue.id)) this.store.threads.describe('local:' + issue.id, { label: '#' + issue.id + ' ' + this.issue(issue.id).title })
+        if (this.store.threads.get('local:' + issue.id)) this.store.threads.describe('local:' + issue.id, { label: this.provider.label(issue.id) + ' ' + this.issue(issue.id).title })
       }
       db.prepare('INSERT INTO local_request VALUES(?,?,?)').run(requestId, fingerprint, id!)
       return { id: id! }
@@ -270,10 +274,17 @@ export class LocalIssues {
           columns: [{ key: 'id', type: 'text', pattern: 'operator', label: { zh: '用户 (operator)', en: 'User (operator)' } }] }],
         explicit: { zh: '本地用户点击发送给智能体。', en: 'The operator sends the request to the agent.' },
       },
-      find: query => ({ threads: /^#?\d+$/.test(query) ? ['local:' + query.replace(/^#/, '')] : [], terms: [] }),
+      find: query => {
+        const id = this.provider.exact(query) ?? (/^#?\d+$/.test(query) ? query.replace(/^#/, '') : undefined)
+        return { threads: id ? ['local:' + id] : [], terms: [] }
+      },
       channel: {
         send: async (_, message) => this.reply(message),
-        link: ({ number }) => this.remote ? { url: this.remote.url(Number(number)), label: { zh: 'GitHub #' + number, en: 'GitHub #' + number } } : ({ url: '', label: { zh: '本地 #' + number, en: 'Local #' + number } }),
+        link: ({ number }) => {
+          const label = this.provider.label(Number(number))
+          return this.remote ? { url: this.remote.url(Number(number)), label: { zh: this.remote.name + ' ' + label, en: this.remote.name + ' ' + label } }
+            : { url: '', label: { zh: '本地 ' + label, en: 'Local ' + label } }
+        },
       },
       threadContext: {
         messageId: trigger => String(trigger.meta.message),
@@ -282,7 +293,7 @@ export class LocalIssues {
           const rows = this.messages(id, offset, 21)
           const messages = part === 'thread' ? rows.slice(0, 20).reverse().map(row => ({
             id: row.id, from: row.author, text: row.text, at: row.at, ...row.author === 'agent' ? { bot: true as const } : {},
-          })) : [{ id: 'issue-' + id, from: actor.id, text: issue.title + '\n' + issue.body, at: issue.updated }]
+          })) : [{ id: 'issue-' + id, from: actor.id, text: (issue.jira ? issue.jira.key + ' ' + issue.jira.status + ' ' + issue.jira.url + '\n' : '') + issue.title + '\n' + issue.body, at: issue.updated }]
           return { messages, body: { messages }, ...part === 'thread' && rows.length > 20 ? { next: String(offset + 20) } : {} }
         },
       },

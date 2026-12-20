@@ -11,24 +11,27 @@ import { z } from 'zod'
 import { resolveDeployment, workerProbe, type Machine } from '../deployment.ts'
 import { applyEnvironment, localVariables, sameDirectory, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
 import { ProjectError, registerHttp } from './http.ts'
-import { GithubSyncScheduler } from './github-sync.ts'
+import { JiraAccounts } from './jira-accounts.ts'
+import { jiraTarget, type JiraProject } from './jira-client.ts'
+import { IssueSyncScheduler } from './github-sync.ts'
 import { GithubAccounts, githubOrigin, githubTarget, verifyOrigin, type GithubProject } from './github-accounts.ts'
 import { Runtime } from './runtime.ts'
 import { executorLoad } from './views/tickets.ts'
 
 const input = z.strictObject({
-  github: githubTarget.optional(),
+  github: githubTarget.optional(), jira: jiraTarget.optional(),
   name: z.string().trim().min(1).max(80),
   path: z.string().trim().max(4096).refine(isAbsolute),
   ref: z.string().trim().min(1).max(255).default('HEAD'),
 })
-interface Project extends Omit<z.output<typeof input>, 'github'> { id: string; github?: GithubProject }
+interface Project extends Omit<z.output<typeof input>, 'github' | 'jira'> { id: string; github?: GithubProject; jira?: JiraProject }
 interface Entry extends Project { runtime: Runtime; dispose(): Promise<void> }
 export interface ProjectContext {
   id: string
   name: string
   manager: Projects
   github?: GithubProject
+  jira?: JiraProject
   prepared: Promise<void>
   changed(): void
   canLaunch(): boolean
@@ -42,7 +45,8 @@ export class Projects {
   private readonly release: () => void
   private readonly db: DatabaseSync
   readonly accounts: GithubAccounts
-  readonly issueSync = new GithubSyncScheduler()
+  readonly jira: JiraAccounts
+  readonly issueSync = new IssueSyncScheduler()
   private readonly lifetime = new AbortController()
   private readonly entries = new Map<string, Entry>()
   private readonly published = new Set<string>()
@@ -68,6 +72,7 @@ export class Projects {
     try {
       this.db.exec('CREATE TABLE IF NOT EXISTS project(id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, ref TEXT NOT NULL)')
       this.db.exec('CREATE TABLE IF NOT EXISTS archived_project(project TEXT PRIMARY KEY REFERENCES project(id))')
+      this.jira = new JiraAccounts(this.db, root, this.lifetime.signal)
       this.accounts = new GithubAccounts(this.db, root, this.lifetime.signal)
     } catch (error) { this.db.close(); this.release(); throw error }
     this.ready = this.initialize()
@@ -93,7 +98,7 @@ export class Projects {
     // Construct all stores before writing the shared shims or dispatching any restored work.
     const prepared = this.refreshEnvironment()
     const rows = this.db.prepare('SELECT * FROM project WHERE id NOT IN (SELECT project FROM archived_project) ORDER BY rowid').all() as unknown as Project[]
-    for (const project of rows) this.mount({ ...project, github: this.accounts.load(project.id) }, prepared)
+    for (const project of rows) this.mount({ ...project, github: this.accounts.load(project.id), jira: this.jira.load(project.id) }, prepared)
     await Promise.all([...this.entries.values()].map(entry => entry.runtime.ready))
     if (this.lifetime.signal.aborted) return
     for (const id of this.entries.keys()) this.published.add(id)
@@ -103,13 +108,14 @@ export class Projects {
     this.wake()
   }
 
-  private save({ id, name, path, ref, github }: Project): void {
+  private save({ id, name, path, ref, github, jira }: Project): void {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       this.db.prepare(`INSERT INTO project VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE
         SET name=excluded.name, ref=excluded.ref`).run(id, name, path, ref)
       this.db.prepare('DELETE FROM archived_project WHERE project=?').run(id)
-      if (github) this.accounts.save(id, github)
+      this.accounts.save(id, github)
+      this.jira.save(id, jira)
       this.db.exec('COMMIT')
     } catch (error) { this.db.exec('ROLLBACK'); throw error }
   }
@@ -119,9 +125,9 @@ export class Projects {
     const scope = id === 'default' ? undefined : this.ctx.plugin(() => {})
     try {
       const runtime = new Runtime(scope?.ctx ?? this.ctx, { ...this.machine,
-        stateDir: join(this.stateDir, project.github ? 'github-projects' : 'projects', id),
+        stateDir: join(this.stateDir, project.jira ? 'jira-projects' : project.github ? 'github-projects' : 'projects', id),
         localRepository: path, localRef: ref }, this.restart, {
-        id, name, manager: this, github: project.github, prepared, changed: () => this.wake(),
+        id, name, manager: this, github: project.github, jira: project.jira, prepared, changed: () => this.wake(),
         canLaunch: () => this.canLaunch(id), reserve: launch => this.reserve(id, launch),
       })
       const dispose = async () => {
@@ -163,6 +169,18 @@ export class Projects {
       return this.accounts.change(raw)
     })
   }
+  changeJira(raw: unknown) {
+    return this.serialize(() => this.jira.change(raw, id => [...this.entries.values()].some(e => e.jira?.accountId === id)))
+  }
+  /** Called synchronously inside dispatch transactions. Mounted stores also cover restored work after a restart. */
+  jiraBusy(project: string, site: string, externalId: string) {
+    for (const entry of this.entries.values()) {
+      if (entry.id === project || entry.jira?.site !== site) continue
+      const row = entry.runtime.store.db.prepare('SELECT issue FROM issue_external_ref WHERE externalId=?').get(externalId)
+      if (row && entry.runtime.issues!.dispatchState(Number(row.issue)) !== 'idle') return true
+    }
+    return false
+  }
   private idle(runtime: Runtime) {
     const master = this.ctx.agents.get(runtime.masterId as SessionId)
     const store = runtime.store
@@ -180,6 +198,7 @@ export class Projects {
       this.db.exec('BEGIN IMMEDIATE')
       try {
         this.accounts.save(id)
+        this.jira.save(id)
         this.db.prepare('INSERT INTO archived_project VALUES(?)').run(id)
         this.db.exec('COMMIT')
       } catch (error) { this.db.exec('ROLLBACK'); throw error }
@@ -196,13 +215,22 @@ export class Projects {
     return this.serialize(async () => {
       const entry = this.entries.get(id)
       if (!entry) throw new ProjectError('Unknown project')
-      const { github } = z.strictObject({ github: githubTarget.nullable() }).parse(raw)
+      const { github, jira } = z.strictObject({ github: githubTarget.nullable().optional(), jira: jiraTarget.optional() }).parse(raw)
+      if (github === undefined && !jira) throw new ProjectError('Select an Issue source')
+      if (github && jira) throw new ProjectError('Choose one Issue source')
+      const nextJira = jira ? await this.jira.bind(jira, id) : undefined
       const next = github ? await this.accounts.bind(github, id) : undefined
       if (next) await verifyOrigin(workerProbe(this.ctx.subprocess, this.stateDir, this.stateDir, this.lifetime.signal), entry.path, next.repository)
       const runtime = entry.runtime
       this.idle(runtime)
-      this.accounts.save(id, next)
-      runtime.sourceChangePending = entry.github?.accountId !== next?.accountId || entry.github?.repository !== next?.repository
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        this.accounts.save(id, next)
+        this.jira.save(id, nextJira)
+        this.db.exec('COMMIT')
+      } catch (error) { this.db.exec('ROLLBACK'); throw error }
+      runtime.sourceChangePending = JSON.stringify(entry.jira) !== JSON.stringify(nextJira) ||
+        entry.github?.accountId !== next?.accountId || entry.github?.repository !== next?.repository
       this.wake()
       runtime.issues?.remote?.suspend(runtime.sourceChangePending)
       return { restartRequired: runtime.sourceChangePending }
@@ -211,6 +239,7 @@ export class Projects {
   add(value: unknown): Promise<{ id: string }> {
     return this.serialize(async () => {
       const parsed = input.parse(value)
+      if (parsed.github && parsed.jira) throw new ProjectError('Choose one Issue source')
       const path = await realpath(parsed.path).catch(() => { throw new ProjectError('Repository directory is unavailable') })
       for (const entry of this.entries.values()) {
         if (entry.name.toLowerCase() === parsed.name.toLowerCase() || sameDirectory(entry.path, path))
@@ -221,7 +250,8 @@ export class Projects {
       const archived = this.db.prepare('SELECT id,path FROM project JOIN archived_project ON project.id=archived_project.project')
         .all().find(row => sameDirectory(String(row.path), path))
       const id = archived ? String(archived.id) : randomUUID()
-      const project = { ...parsed, id, path, github: parsed.github ? await this.accounts.bind(parsed.github, id) : undefined }
+      const project = { ...parsed, id, path, jira: parsed.jira ? await this.jira.bind(parsed.jira, id) : undefined,
+        github: parsed.github ? await this.accounts.bind(parsed.github, id) : undefined }
       const runtime = this.mount(project, this.refreshEnvironment())
       try {
         await runtime.ready
@@ -248,15 +278,16 @@ export class Projects {
   }
   view(current: string) {
     const items = [...this.published].map(id => {
-      const { name, path, ref, runtime, github } = this.entries.get(id)!
+      const { name, path, ref, runtime, github, jira } = this.entries.get(id)!
       const { paused, executor } = runtime.store.settings()
       const occupied = runtime.executor.occupied()
-      return { id, name, path, ref, paused,
+      return { id, name, path, ref, paused, ...jira && { jira },
         github: github && { repository: github.repository, accountId: github.accountId, login: github.account.login },
         restartRequired: runtime.sourceChangePending, configured: runtime.configured(), limit: executor.maxWorkers,
         ...executorLoad(runtime.store, occupied.size, occupied) }
     })
-    return { current, accounts: this.accounts.list(), limit: this.limit, items, running: items.reduce((n, item) => n + item.running, 0),
+    const jiraAccounts = this.jira.list()
+    return { current, ...jiraAccounts.length > 0 && { jiraAccounts }, accounts: this.accounts.list(), limit: this.limit, items, running: items.reduce((n, item) => n + item.running, 0),
       queued: items.reduce((n, item) => n + item.queued, 0) }
   }
   setLimit(value: unknown) {

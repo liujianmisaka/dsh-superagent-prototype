@@ -2,7 +2,8 @@
 import { Badge, Filters, Glyph } from '../../packages/panel-ui/workbench.tsx'
 import type { ApiResponse } from '../app/api.ts'
 import { useEffect, useRef, useState } from 'react'
-import type { SyncRequest, SyncStatus } from '../app/github-issues.ts'
+import type { SyncRequest, SyncStatus } from '../app/issue-provider.ts'
+import type { JiraProject } from '../app/jira-client.ts'
 import type { Issue, IssueRequest } from '../app/issues.ts'
 import { ApiError, randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
@@ -11,10 +12,10 @@ import { DispatchPanel } from './workflows.tsx'
 import { MarkdownLite } from './widgets.tsx'
 import { GithubMarkdown } from './github-markdown.tsx'
 
-export function IssuesPage({ id, repository, template }: { template?: string; id?: string; repository?: string }) {
+export function IssuesPage({ id, repository, template, jira }: { jira?: JiraProject; template?: string; id?: string; repository?: string }) {
   const { t, navigate } = usePanel()
   const [full, expand] = useState(false)
-  const creating = id === 'new' && !repository
+  const creating = id === 'new' && !repository && !jira
   const selected = id !== 'new' ? id : undefined
   const zh = t('lang') === 'zh'
   const [generation, bump] = useState(0)
@@ -28,13 +29,13 @@ export function IssuesPage({ id, repository, template }: { template?: string; id
       <Button onClick={() => navigate({ page: 'issues', id }, true)}>{zh ? '清除预选' : 'Clear selection'}</Button>
     </div>}
     <div className="dt-issues" data-detail={!!selected || creating} data-full={!!selected && full}>
-    <IssueList template={template} repository={repository} selected={selected} generation={generation} />
+    <IssueList jira={jira} template={template} repository={repository} selected={selected} generation={generation} />
     {(selected || creating) && <div ref={detail} className="dt-section">
       <div className="wb-bar">
-        <Button onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined }, true)}>← {repository ? 'GitHub Issue' : t('tab.issues')}</Button>
+        <Button onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined }, true)}>← {jira ? 'Jira Issue' : repository ? 'GitHub Issue' : t('tab.issues')}</Button>
         {selected && <Button className="dt-expand" aria-pressed={full} onClick={() => expand(!full)}>{full ? zh ? '恢复分栏' : 'Split view' : zh ? '全宽阅读' : 'Full width'}</Button>}
       </div>
-      {creating ? <Editor template={template} key="new" /> : selected && <Detail template={template} key={selected} id={selected} repository={repository} changed={() => bump(v => v + 1)} />}
+      {creating ? <Editor template={template} key="new" /> : selected && <Detail jira={jira} template={template} key={selected} id={selected} repository={repository} changed={() => bump(v => v + 1)} />}
     </div>}
   </div></>
 }
@@ -61,32 +62,34 @@ export function AgentStatus({ agent, zh }: { agent: ApiResponse<'GET issues'>['i
     {labels[agent][zh ? 0 : 1]}</Badge>
 }
 
-function SyncBar({ sync, reload, id, query, cached }: {
+function SyncBar({ sync, reload, id, query, cached, jira }: { jira?: JiraProject;
   sync: SyncStatus; reload(): Promise<void>; id?: string; query?: string; cached: boolean
 }) {
   const { t, call } = usePanel()
   const zh = t('lang') === 'zh'
-  const numeric = query && /^#?[1-9]\d*$/.test(query) ? query.replace('#', '') : undefined
+  const service = jira ? 'Jira' : 'GitHub'
+  const numeric = !jira && query && /^#?[1-9]\d*$/.test(query) ? query.replace('#', '') : undefined
   const { run, busy } = useAction(async (action: SyncRequest) => {
     const target = id ?? numeric
-    if (target && action.kind === 'refresh') await call('POST issues/:id/sync', { id: target })
+    if (jira && query && action.kind === 'refresh' && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/i.test(query)) await call('POST issues/sync', { body: { kind: 'search', query } })
+    else if (target && action.kind === 'refresh') await call('POST issues/:id/sync', { id: target })
     else await call('POST issues/sync', { body: action })
     await reload()
   })
   const loading = sync.refreshing || !!sync.pendingSearch
   const time = (stamp: number) => new Date(stamp).toLocaleString(zh ? 'zh-CN' : 'en-US')
   const messages = {
-    network: zh ? '无法连接 GitHub' : 'GitHub unavailable',
-    access: zh ? '请检查 GitHub 登录和仓库权限' : 'Check GitHub login and repository access',
-    rate: zh ? 'GitHub 请求受限' : 'GitHub rate limit',
-    invalid: zh ? 'GitHub 返回的数据无效' : 'Invalid GitHub response',
+    network: zh ? '无法连接 ' + service : service + ' unavailable',
+    access: jira ? zh ? '请检查 Jira 登录和项目权限' : 'Check Jira login and project permissions' : zh ? '请检查 GitHub 登录和仓库权限' : 'Check GitHub login and repository access',
+    rate: service + (zh ? ' 请求受限' : ' rate limit'),
+    invalid: jira ? zh ? '请检查 Jira 数据与 JQL 条件' : 'Check Jira data and JQL' : zh ? 'GitHub 返回的数据无效' : 'Invalid GitHub response',
     missing: zh ? 'Issue 已删除或不可访问' : 'Issue missing or inaccessible',
   }
   const limited = sync.error === 'rate' && sync.retryAt > Date.now()
   return <div className="dt-sync wb-bar">
     <span className="dt-hint" role="status">
       {sync.error && <span className="dt-error">{messages[sync.error]} · </span>}
-      {sync.pendingSearch ? zh ? '正在搜索 GitHub' : 'Searching GitHub' :
+      {sync.pendingSearch ? (zh ? '正在搜索 ' : 'Searching ') + service :
         loading ? sync.hasCache ? zh ? '正在同步 · 显示缓存' : 'Syncing · cached' : zh ? '正在同步' : 'Syncing' : !id && sync.syncingHistory ? zh ? '正在补齐历史' : 'Loading history' :
           sync.blocked ? zh ? '缓存已锁定' : 'Cache locked' : (sync.error || sync.stale) && cached ? zh ? '显示缓存' : 'Showing cache' :
             sync.lastSuccess ? zh ? '已同步' : 'Synced' : zh ? '尚未同步' : 'Not synced'}
@@ -99,7 +102,7 @@ function SyncBar({ sync, reload, id, query, cached }: {
         {id ? zh ? '刷新详情' : 'Refresh issue' : zh ? '刷新' : 'Refresh'}</Button>
       {!id && !numeric && !sync.blocked && !sync.historyComplete && <>
         {query && <Button size="sm" disabled={busy || loading || limited || query.length > 200}
-          onClick={() => run({ kind: 'search', query })}>{zh ? '继续搜索 GitHub' : 'Search GitHub'}</Button>}
+          onClick={() => run({ kind: 'search', query })}>{(zh ? '继续搜索 ' : 'Search ') + service}</Button>}
         <Button size="sm" disabled={busy || limited || sync.syncingHistory}
           onClick={() => run({ kind: 'history' })}>{zh ? '补齐历史' : 'Sync history'}</Button>
       </>}
@@ -107,7 +110,7 @@ function SyncBar({ sync, reload, id, query, cached }: {
   </div>
 }
 
-function IssueList({ repository, selected, generation, template }: { template?: string; repository?: string; selected?: string; generation: number }) {
+function IssueList({ repository, selected, generation, template, jira }: { jira?: JiraProject; template?: string; repository?: string; selected?: string; generation: number }) {
   const { t, call, navigate } = usePanel()
   const zh = t('lang') === 'zh'
   const [state, filter] = useState('all'), [q, search] = useState(''), [offset, move] = useState(0)
@@ -126,7 +129,7 @@ function IssueList({ repository, selected, generation, template }: { template?: 
   const data = latest?.key === key ? latest.page : undefined
   const sync = data?.sync
   const previous = accepted?.key === key ? accepted.page : undefined
-  const changed = !!sync && !!previous && !sync.blocked && previous.items.length > 0 &&
+  const changed = (!jira || previous?.items.every(p => data?.items.some(v => v.id === p.id))) && !!sync && !!previous && !sync.blocked && previous.items.length > 0 &&
     (previous.items.length !== data!.items.length || previous.items.some((v, i) =>
       v.id !== data!.items[i]?.id || v.revision !== data!.items[i]?.revision))
   useEffect(() => {
@@ -147,20 +150,20 @@ function IssueList({ repository, selected, generation, template }: { template?: 
       <Filters label={zh ? 'Issue 状态' : 'Issue state'} value={state} change={v => { filter(v); move(0) }}
         options={(['all', 'open', 'closed'] as const).map(id => ({ id, label: t(`issues.${id}`) }))} />
       <div className="wb-tools">
-        <Input type="search" value={q} placeholder={t('issues.search')} aria-label={t('issues.search')} onChange={event => search(event.target.value)} />
-        {repository ? <a className="wb-primary" target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
+        <Input type="search" value={q} placeholder={jira ? zh ? '搜索标题或 ' + jira.key + '-123' : 'Title or ' + jira.key + '-123' : t('issues.search')} aria-label={t('issues.search')} onChange={event => search(event.target.value)} />
+        {jira ? <a target="_blank" rel="noreferrer" href={jira.site + '/browse/' + jira.key}>{jira.key} ↗</a> : repository ? <a className="wb-primary" target="_blank" rel="noreferrer" href={'https://github.com/' + repository + '/issues/new'}>{t('issues.create')} ↗</a> :
           <Button variant="primary" onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined, id: 'new' })} aria-label={t('issues.create')}>+ {t('issues.create')}</Button>}
       </div>
     </div>
     {error && <p role="alert" className="dt-error">{error.message}</p>}
-    {sync && <SyncBar sync={sync} reload={reload} query={query} cached={!!items?.length} />}
+    {sync && <SyncBar jira={jira} sync={sync} reload={reload} query={query} cached={!!items?.length} />}
     {changed && <Button className="dt-issue-updates" variant="outline" onClick={() => {
       accept(latest)
       list.current?.scrollTo?.(0, 0)
       if (!selected) list.current?.closest('.wb-content')?.scrollTo?.(0, 0)
     }}>{zh ? '↑ Issue 列表有更新，点击查看' : '↑ Show updated issues'}</Button>}
     <div className="dt-issue-grid">
-      <div className="dt-issue-line dt-issue-legend"><span>{repository ?? (zh ? '议题' : 'Issue')}</span>
+      <div className="dt-issue-line dt-issue-legend"><span>{jira ? jira.projectName + (jira.jql ? ' · ' + jira.jql : '') : repository ?? (zh ? '议题' : 'Issue')}</span>
         <span>{zh ? 'Agent 状态' : 'Agent status'}</span><span>{zh ? '更新于' : 'Updated'}</span></div>
       {items?.map(issue => <button className="dt-issue-line" key={issue.id} type="button"
         aria-current={selected === String(issue.id) ? 'true' : undefined}
@@ -169,8 +172,11 @@ function IssueList({ repository, selected, generation, template }: { template?: 
           <span data-state={issue.state} aria-label={t(`issues.${issue.state}`)} title={t(`issues.${issue.state}`)} role="img">
             <Glyph name={issue.state === 'open' ? 'issues' : 'closed'} />
           </span>
-          <span className="dt-hint">#{issue.id}</span>
-          <span className="wb-truncate" title={issue.title}>{issue.title}</span>
+          {issue.jira ? <span className="dt-jira-row">
+            <small>{issue.jira.key} · {issue.jira.status} · {issue.jira.type}{issue.jira.assignee && ' · ' + issue.jira.assignee}</small>
+            <span className="wb-truncate" title={issue.title}>{issue.title}</span>
+          </span> : <><span className="dt-hint">#{issue.id}</span>
+            <span className="wb-truncate" title={issue.title}>{issue.title}</span></>}
         </span>
         <AgentStatus agent={issue.agent} zh={zh} />
         <time title={new Date(issue.updated).toLocaleString()} dateTime={issue.updated}>{new Date(issue.updated).toLocaleDateString(zh ? 'zh-CN' : 'en-US',
@@ -245,7 +251,47 @@ function GithubDescription({ issue, repository }: { issue: Issue; repository: st
   </article>
 }
 
-function Detail({ id, repository, changed, template }: { template?: string; changed(): void; id: string; repository?: string }) {
+function JiraDescription({ issue }: { issue: Issue }) {
+  const { t } = usePanel()
+  const zh = t('lang') === 'zh', jira = issue.jira!
+  const fields = [
+    [zh ? '负责人' : 'Assignee', jira.assignee], [zh ? '报告人' : 'Reporter', jira.reporter],
+    [zh ? '组件' : 'Components', jira.components.join(', ')], [zh ? '标签' : 'Labels', jira.labels.join(', ')],
+    [zh ? '修复版本' : 'Fix versions', jira.versions.join(', ')], [zh ? '父项' : 'Parent', jira.parent],
+    [zh ? '子任务' : 'Subtasks', jira.subtasks.join(', ')],
+    [zh ? '更新于' : 'Updated', new Date(issue.updated).toLocaleString()],
+  ]
+  return <article className="dt-section">
+    <div className="dt-filters"><a href={jira.url} target="_blank" rel="noreferrer">{jira.key} ↗</a>
+      <Badge tone={issue.state === 'closed' ? 'muted' : 'info'}>{jira.status}</Badge>
+      <span>{[jira.type, jira.priority].filter(Boolean).join(' · ')}</span>
+    </div>
+    <h2 className="dt-title">{issue.title}</h2>
+    <div className="dt-filters">{fields.map(([label, value]) => value && <span key={label}><small className="dt-hint">{label}</small> {value}</span>)}</div>
+    <p className="dt-event-text">{issue.body}</p>
+    <small className="dt-hint">{zh ? 'Jira 只读，派发和回复仅保存在本项目。' : 'Read-only Jira. Dispatch and replies stay in this project.'}</small>
+  </article>
+}
+
+function OfflineControls({ id }: { id: string }) {
+  const { t, call } = usePanel()
+  const { data, reload } = usePoll(() => call('GET issues/:id/workflow', { id, query: { run: '' } }), [id], 5000)
+  const [confirm, ask] = useState(false)
+  const run = data?.run
+  const change = useAction(async (kind: 'pause' | 'cancel') => {
+    if (!run) return
+    await call('POST issues/:id/workflow', { id, body: { kind, runId: run.id, revision: run.revision } })
+    await reload()
+  })
+  if (!run || run.state === 'completed' || run.state === 'cancelled') return null
+  return <div className="dt-filters">
+    {!run.paused && <Button disabled={change.busy} onClick={() => change.run('pause')}>{t('workflow.pause')}</Button>}
+    <Button disabled={change.busy} onClick={() => confirm ? change.run('cancel') : ask(true)}>{t(confirm ? 'confirm' : 'workflow.stop')}</Button>
+    {confirm && <Button onClick={() => ask(false)}>{t('cancel')}</Button>}
+  </div>
+}
+
+function Detail({ id, repository, changed, template, jira }: { jira?: JiraProject; template?: string; changed(): void; id: string; repository?: string }) {
   const { t, call, navigate } = usePanel()
   const [editing, edit] = useState(false), [offset, move] = useState(0)
   const { data, error, reload } = usePoll(() => call('GET issues/:id', { id, query: { offset } }), [id, offset], 3000)
@@ -256,15 +302,16 @@ function Detail({ id, repository, changed, template }: { template?: string; chan
     if (action.kind === 'comment' || action.kind === 'send') move(0)
     await reload()
   })
+  if (jira && error) return <><p className="dt-error">{error.message}</p><OfflineControls id={id} /></>
   if (!data || repository && error instanceof ApiError && (error.status === 409 || error.status === 400)) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
   const { issue, tickets, messages } = data
   const { state, revision } = issue
   if (editing) return <Editor issue={issue} done={() => { edit(false); changed(); void reload() }} />
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
-    {data.sync && <SyncBar id={id} cached sync={data.sync} reload={reload} />}
+    {data.sync && <SyncBar jira={jira} id={id} cached sync={data.sync} reload={reload} />}
     <section className="dt-section">
-      {repository ? <GithubDescription issue={issue} repository={repository} /> : <>
+      {jira ? issue.jira && <JiraDescription issue={issue} /> : repository ? <GithubDescription issue={issue} repository={repository} /> : <>
         <div className="dt-filters">
           <span className="dt-hint">{t(`issues.${state}`)}</span>
           <Button disabled={busy} onClick={() => edit(true)}>{t('issues.edit')}</Button>
@@ -279,7 +326,7 @@ function Detail({ id, repository, changed, template }: { template?: string; chan
         <span className="dt-hint">{data.pending && t('issues.pending')} {t('issues.keep')}</span>
       </div>}
     </section>
-    <DispatchPanel template={template} key={id} issue={issue} dispatch={data.dispatch} local={!repository} busy={busy} send={run} refresh={() => { changed(); return reload() }} />
+    <DispatchPanel template={template} key={id} issue={issue} dispatch={data.dispatch} local={!repository && !jira} busy={busy} send={run} refresh={() => { changed(); return reload() }} />
     {tickets.map(ticket => <section key={ticket.id} className="dt-section">
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>

@@ -12,7 +12,7 @@ function Snapshot({ issue, run }: { issue: number; run: string }) {
   return <div className="dt-section">
     <div className="wb-bar">
       <small>{run}</small>
-      <Button variant="outline" onClick={() => navigate({ page: 'issues', id })}>Issue #{id} ↗</Button>
+      <Button variant="outline" onClick={() => navigate({ page: 'issues', id })}>Issue {data.run.issue.jira?.key ?? '#' + id} ↗</Button>
     </div>
     {error && <p className="dt-error">{error.message}</p>}
     {data.run.nodes.map(node => <div className="dt-stage-line" key={node.id}>
@@ -35,7 +35,7 @@ export function RecentRuns({ active = false }: { active?: boolean }) {
     {data?.items.map(row => <div key={row.id} className="dt-section">
       <button className="dt-issue-line" type="button" aria-expanded={active ? undefined : selected === row.id}
         onClick={() => active ? navigate({ page: 'issues', id: String(row.issue) }) : show(selected === row.id ? '' : row.id)}>
-        <span className="wb-truncate" title={row.title}>#{row.issue} {row.title} · {row.name}</span>
+        <span className="wb-truncate" title={row.title}>{row.jiraKey ?? '#' + row.issue} {row.title} · {row.name}</span>
         <AgentStatus agent={row.state} zh={zh} />
         <span title={new Date(row.updated).toLocaleString()}>{row.done} / {row.total}</span>
       </button>

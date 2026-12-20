@@ -70,7 +70,7 @@ export interface HttpHost {
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
  * Route handlers throw it when request bodies are malformed or target records are missing, and registerHttp serializes its status and message in the HTTP response.
  */
-class RouteError extends Error { constructor(readonly status: 400 | 404, message: string) { super(message) } }
+class RouteError extends Error { constructor(readonly status: 400 | 403 | 404, message: string) { super(message) } }
 async function readBody(req: IncomingMessage, maxBytes = 128 * 1024): Promise<unknown> {
   let size = 0; const chunks: Buffer[] = []
   for await (const chunk of req) {
@@ -171,9 +171,9 @@ function routes(runtime: HttpHost): Routes {
     return runtime.issues
   }
   const remote = () => {
-    const github = issues().remote
-    if (!github) throw new RouteError(404, 'GitHub Issue sync is disabled')
-    return github
+    const provider = issues().remote
+    if (!provider) throw new RouteError(404, 'Remote Issue sync is disabled')
+    return provider
   }
   const workflows = () => {
     if (!runtime.workflows) throw new RouteError(404, 'Local workflows are disabled')
@@ -188,6 +188,8 @@ function routes(runtime: HttpHost): Routes {
     'POST projects/remove': async ({ body }) => projects().remove(runtime.project!.id, await body()),
     'POST projects/detect': async ({ body }) => projects().detect(await body()),
     'POST projects/accounts': async ({ body }) => projects().changeAccount(await body()),
+    'POST projects/jira/accounts': async ({ body }) => projects().changeJira(await body()),
+    'POST projects/jira/discover': async ({ body }) => projects().jira.projects(await body()),
     'PUT projects/source': async ({ body }) => projects().bind(runtime.project!.id, await body()),
     'POST projects': async ({ body }) => projects().add(await body()),
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
@@ -217,9 +219,9 @@ function routes(runtime: HttpHost): Routes {
     ]).parse(await body())),
     'POST issues/:id/sync': ({ params }) => {
       const id = issueId.parse(params.id)
-      const github = remote()
-      void github.refresh(id, false, true)
-      return github.status(id)
+      const provider = remote()
+      void provider.refresh(id, false, true)
+      return provider.status(id)
     },
     'GET issues/:id/diff/:ticket/:head': ({ params }) => issues().diff(issueId.parse(params.id), params.ticket, params.head),
     'GET issues/:id': ({ params, query }) => issues().read(issueId.parse(params.id), offset.parse(query.offset)),
@@ -334,6 +336,8 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         try {
           await runtime.ready
           if (req.method === 'GET' && url.pathname === STATUS_PATH) { json(res, 200, serviceStatus(runtime)); return }
+          if (url.pathname === '/orchestrator/api/projects/jira/accounts' && !loopback && ctx.webServer.protocol !== 'https:' &&
+            req.socket?.remoteAddress !== address) throw new RouteError(403, 'Manage Jira credentials on the host or use HTTPS')
           const project = req.headers['x-orchestrator-project']
           const selected = typeof project === 'string' ? runtime.project?.manager.runtime(project) : undefined
           if (project !== undefined && !selected) throw new RouteError(404, 'Unknown project')

@@ -20,7 +20,7 @@ interface Job {
 }
 
 /** Three ordinary requests, at most two per account. One independent lane for uncached dispatch checks. */
-export class GithubSyncScheduler {
+export class IssueSyncScheduler {
   private pending: Job[] = []
   private running = new Set<Job>()
   private cooldown = new Map<string, number>()
@@ -41,7 +41,7 @@ export class GithubSyncScheduler {
         signal.removeEventListener('abort', cancel)
         this.running.add(job)
         const run = async () => {
-          if (this.retryAt(account) > Date.now()) throw new CliError('GitHub rate limit', 429)
+          if (this.retryAt(account) > Date.now()) throw new CliError('Issue rate limit', 429)
           await task()
         }
         void run().then(resolve, reject).finally(() => {
@@ -69,3 +69,5 @@ export class GithubSyncScheduler {
     }
   }
 }
+
+export { IssueSyncScheduler as GithubSyncScheduler }

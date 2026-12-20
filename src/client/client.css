@@ -471,6 +471,8 @@ a.dt-btn, a.dt-btn:hover { text-decoration: none; }
 .dt-issue-line.dt-issue-legend > :first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 button.dt-issue-line:hover { background:var(--wb-hover); }
 button.dt-issue-line[aria-current] { background:var(--wb-active); }
+.dt-jira-row { min-width:0; display:grid; gap:3px; }
+.dt-jira-row small { font-weight:400; color:var(--wb-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dt-issue-name { display:flex; align-items:center; min-width:0; gap:9px; font-weight:500; }
 .dt-issue-name [data-state] { display:flex; color:var(--wb-good); }
 .dt-issue-name [data-state=closed] { color:light-dark(#7641b9,#b999ef); }

@@ -1,5 +1,7 @@
 /** Type-only management API contract between the web panel and host routes, imported by the panel without bundling host code. */
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { JiraChange, JiraAccounts } from './jira-accounts.ts'
+import type { JiraTarget } from './jira-client.ts'
 import type { GithubTarget, AccountChange } from './github-accounts.ts'
 import type { WorkflowStages } from './stages.ts'
 import type { StageOverrides } from '../stages.ts'
@@ -8,7 +10,7 @@ import type { PromptsView, StateView, TicketPageView } from './http.ts'
 import type { LibraryRequest, TemplateLibrary } from './template-library.ts'
 import type { Workflows } from './workflows.ts'
 import type { WorkflowAction } from '../workflow.ts'
-import type { SyncRequest, SyncStatus } from './github-issues.ts'
+import type { SyncRequest, SyncStatus } from './issue-provider.ts'
 import type { IssueRequest, LocalIssues } from './issues.ts'
 import type { HistoryView } from './settings-history.ts'
 import type { OverviewView } from './views/overview.ts'
@@ -29,8 +31,10 @@ export interface Api {
   'POST projects/remove': { body: { id: string }; response: { id: string } }
   'POST projects/detect': { body: { path: string }; response: { repository: string | null } }
   'POST projects/accounts': { body: AccountChange; response: { id: string; login: string } }
-  'PUT projects/source': { body: { github: GithubTarget | null }; response: { restartRequired: boolean } }
-  'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget }; response: { id: string } }
+  'POST projects/jira/accounts': { body: JiraChange; response: { id: string; login: string } }
+  'POST projects/jira/discover': { body: { accountId: string; offset: number }; response: Awaited<ReturnType<JiraAccounts['projects']>> }
+  'PUT projects/source': { body: { github: GithubTarget | null } | { jira: JiraTarget; github?: null }; response: { restartRequired: boolean } }
+  'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget; jira?: JiraTarget }; response: { id: string } }
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
   'GET workflow-runs': { query: { active: 'yes' | 'all'; offset: number }; response: ReturnType<Workflows['recent']> }
   'GET workflows': { response: ReturnType<TemplateLibrary['view']> }

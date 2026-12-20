@@ -113,7 +113,7 @@ export class Runtime extends Service implements SourceHost {
         ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
       const feishu = () => setup.configured() && !!setup.deployment.feishu
       let skillManager: Context['skillManager'] | undefined
-      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository, !!project?.github)
+      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository, !!project?.github, !!project?.jira)
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime,
@@ -194,7 +194,12 @@ export class Runtime extends Service implements SourceHost {
       if (machine.localRepository) {
         if (project?.github) this.disposers.push(sources.register(projectGithubKind))
         this.issues = new LocalIssues(store, commands, {
-          scope: project ? masterId : undefined, engine, github: project?.github && {
+          scope: project ? masterId : undefined, engine,
+          jira: project?.jira && {
+            binding: project.jira, accounts: project.manager.jira, scheduler: project.manager.issueSync,
+            busy: externalId => project.manager.jiraBusy(project.id, project.jira!.site, externalId),
+          },
+          github: project?.github && {
             repository: project.github.repository, account: project.github.accountId, repoId: project.github.repoId,
             scheduler: project.manager.issueSync,
           },
