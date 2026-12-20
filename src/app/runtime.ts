@@ -22,7 +22,7 @@ import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, ticketEnvironment, type Variable } from './execution-environment.ts'
 import type { SetupProblem } from '../setup.ts'
-import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
+import { DshExecutor, ticketOfSession, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { ticketCard } from './cards.ts'
 import { MasterAssessor } from './assessment.ts'
 import { KV } from '../kv.ts'
@@ -184,6 +184,19 @@ export class Runtime extends Service implements SourceHost {
         })
         this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request())
         this.disposers.push(sources.register(this.issues.kind()))
+        // The peer plugin is optional and may be enabled after this project has started.
+        const path = machine.localRepository
+        const registration = ctx.inject(['skillManager'], scope => {
+          scope.effect(() => scope.skillManager.registerWorkspace({
+            title: project?.name ?? path, path, stateDir: machine.stateDir,
+            ownsSession: id => {
+              if (this.closing()) return false
+              const ticket = ticketOfSession(id)
+              return id === masterId || !!(ticket && store.tickets.get(ticket))
+            },
+          }))
+        })
+        this.disposers.push(() => { void registration.dispose() })
       }
       this.ready = Promise.resolve().then(() => this.initialize())
     } catch (error) {

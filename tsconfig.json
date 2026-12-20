@@ -20,6 +20,8 @@
     "jsx": "react-jsx"
   },
   "include": [
+    "packages/dsh-skill-manager/src/**/*.ts",
+    "packages/dsh-skill-manager/src/**/*.tsx",
     "src/**/*.ts",
     "src/**/*.tsx",
     "tests/**/*.ts",

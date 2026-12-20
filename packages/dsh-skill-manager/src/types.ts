@@ -1,0 +1,45 @@
+/** Public v1 contracts. Paths are supplied by the host, never by browser mutation requests. */
+export interface Workspace { id: string; title: string; path: string }
+export interface Registration {
+  title: string; path: string; stateDir?: string
+  ownsSession?(id: string): boolean
+}
+export interface Metadata {
+  name: string; description: string; version?: string; files: number; bytes: number; hash: string
+  executable: boolean; modelInvocable: boolean; userInvocable: boolean
+}
+export interface Candidate extends Metadata {
+  token: string; workspace: string; source: string; path: string
+  status: 'new' | 'same' | 'changed' | 'conflict' | 'deleted'
+}
+export interface Scan { items: Candidate[]; errors: { path: string; message: string }[] }
+export interface Revision extends Metadata { folder: string; revision: number; created: string; source: string; path: string }
+export type Mode = 'inherit' | 'on' | 'off'
+export interface Policy { mode: Mode; pin: number | null }
+export interface Entry {
+  id: string; name: string; workspace: string; deleted: boolean; enabled: boolean; current: number; history: Revision[]
+  policies: Record<string, Policy>
+}
+export interface Library { generation: number; workspaces: Workspace[]; entries: Entry[] }
+export type Mutation =
+  | { kind: 'adopt'; token: string; global: boolean }
+  | { kind: 'configure'; id: string; workspace: string; mode: Mode; pin: number | null }
+  | { kind: 'delete' | 'restore'; id: string }
+export interface SkillRef { id: string; revision?: number }
+export interface LockedSkill { id: string; revision: number; name: string; hash: string; workspace: string }
+export interface ManagedSkill extends LockedSkill { directory: string; content: string; metadata: Revision }
+export interface SkillManagerService {
+  registerWorkspace(workspace: Registration): () => void
+  discover(scope: string): Promise<Scan>
+  list(): Library
+  resolve(workspace: string, bindings: SkillRef[]): Promise<ManagedSkill[]>
+  snapshot(workspace: string, bindings: SkillRef[]): Promise<LockedSkill[]>
+  loadSnapshot(workspace: string, locked: LockedSkill[]): Promise<ManagedSkill[]>
+}
+
+export function effective(entry: Entry, workspace: string) {
+  const policy = entry.policies[workspace]
+  const enabled = policy && policy.mode !== 'inherit' ? policy.mode === 'on' : entry.enabled
+  const revision = policy?.pin ?? entry.current
+  return { enabled: !entry.deleted && enabled, revision }
+}

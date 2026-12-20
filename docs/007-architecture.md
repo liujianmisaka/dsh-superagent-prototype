@@ -447,6 +447,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/panel-issues.spec.tsx` | Local issue panel navigation and separate dispatch actions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |
+| `tests/skill-manager.spec.ts` | Independent skill discovery, package copies, revision policies and Harness provider integration |
 | `tests/workflows.spec.ts` | Real Git workflow integration, approvals, recovery and isolation |
 | `tests/local.spec.ts` | Local mode startup, dispatch, real Git worktrees and results |
 | `tests/store.spec.ts` | Repositories and their working sets, in SQLite as in memory, the kv area, with every key of `KV` spelled only in `src/kv.ts` and the migration, settings history and queries |

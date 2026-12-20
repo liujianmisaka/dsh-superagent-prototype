@@ -2,7 +2,7 @@
 <# Run a dedicated DSH profile in the foreground. Ctrl+C stops this instance. #>
 [CmdletBinding()]
 param(
-  [Parameter(Position=0, Mandatory)][ValidateSet('init','start','status')][string]$Action,
+  [Parameter(Position=0, Mandatory)][ValidateSet('init','start','status','install-skills')][string]$Action,
   [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]*$')][string]$ProfileName = 'superagent-local',
   [switch]$MultiProject,
   [switch]$Lan,
@@ -74,6 +74,17 @@ if ($Action -eq 'status') {
   exit 0
 }
 if (!(Test-Path -LiteralPath (Join-Path $root 'lib/index.js'))) { throw 'Run pnpm install and pnpm build in this checkout first.' }
+function Install-SuperagentSkillManager {
+  $plugin = Join-Path $root 'packages/dsh-skill-manager'
+  if (!(Test-Path -LiteralPath (Join-Path $plugin 'lib/index.js'))) { throw 'Build the skill manager using pnpm build first.' }
+  Invoke-SuperagentDsh plugin --profile $ProfileName add "link:$plugin"
+  if ($LASTEXITCODE -ne 0) { throw 'Could not link the independent skill manager.' }
+}
+if ($Action -eq 'install-skills') {
+  if (!(Test-Path -LiteralPath $profileDir)) { throw "Profile not found at $profileDir." }
+  Install-SuperagentSkillManager
+  return
+}
 if ($Action -eq 'init') {
   if (Test-Path -LiteralPath $profileDir) { throw "Existing profile left unchanged: $profileDir" }
   if ($MultiProject -and ($Repository -or $PSBoundParameters.ContainsKey('BaseRef'))) { throw 'Set repositories and base revisions in the multi-project panel.' }
@@ -100,6 +111,7 @@ if ($Action -eq 'init') {
     @{ id='dsh-superagent'; config=$config }
   )
   $patch | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $profileDir 'cordis.patch.yml') -Encoding utf8
+  Install-SuperagentSkillManager
   Write-Output "Created $ProfileName at $profileDir"
   return
 }

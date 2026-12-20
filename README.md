@@ -18,6 +18,10 @@ Open a local issue and choose **Smart workflow** to [configure roles, generate a
 
 See [Windows and local issue setup](docs/local-issues.md) for the PowerShell launcher, Linux configuration and verification steps. For optional [trusted LAN access](docs/local-issues.md#trusted-lan-access), add `-Lan` on Windows or `--lan` on Linux.
 
+## Independent Skill Manager
+
+[Skill Manager](packages/dsh-skill-manager/README.md) adds a separate Harness sidebar entry for discovering, copying and versioning Codex, Claude Code, Antigravity and other local skills. It runs with or without SuperAgent. New Windows profiles include it. Existing profiles can opt in with `./scripts/dsh-superagent.ps1 install-skills -MultiProject` before restarting. Omit `-MultiProject` for a single repository.
+
 ## Project skills and declarative plugins
 
 Open **SuperAgent → Settings → Skills & plugins** to configure the nine built-in stage skills, import trusted declarative plugins and preview project overrides. See the [project skills guide](docs/project-skills.md) for the v1 format and examples.

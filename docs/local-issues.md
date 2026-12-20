@@ -62,7 +62,7 @@ The Linux tmux launcher accepts the same options on `start`, `restart` and `stat
 
 ## Upgrading an existing checkout
 
-Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. Rebuild with `pnpm install --frozen-lockfile` and `pnpm build` after updating the checkout. For a linked profile, run only the original start command. Never run `init` or `--from-default-profile` over an existing profile.
+Stop the current server after workers finish. Back up the entire DSH home and any external state directories or Git repositories. Keep the same OS account, profile name, home and paths. Rebuild with `pnpm install --frozen-lockfile` and `pnpm build` after updating the checkout. For a linked profile the original start command remains valid. To add the optional [independent Skill Manager](../packages/dsh-skill-manager/README.md) to an existing Windows profile, run `./scripts/dsh-superagent.ps1 install-skills -MultiProject` once before starting. Omit `-MultiProject` for a single repository. Never run `init` or `--from-default-profile` over an existing profile.
 
 ```powershell
 # Existing multi-project profile
@@ -109,6 +109,8 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm exec dsh --profile superagent-local --from-default-profile web --dump-config >/dev/null
 pnpm exec dsh plugin --profile superagent-local add "link:$PWD"
+# Optional independent skill manager
+pnpm exec dsh plugin --profile superagent-local add "link:$PWD/packages/dsh-skill-manager"
 ```
 
 Set the profile's `cordis.patch.yml` to the following, using absolute paths appropriate to the host.
