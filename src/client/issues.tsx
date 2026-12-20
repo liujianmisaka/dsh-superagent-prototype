@@ -2,8 +2,9 @@
 import { Badge, Filters, Glyph } from '../../packages/panel-ui/workbench.tsx'
 import type { ApiResponse } from '../app/api.ts'
 import { useEffect, useRef, useState } from 'react'
+import type { SyncRequest, SyncStatus } from '../app/github-issues.ts'
 import type { Issue, IssueRequest } from '../app/issues.ts'
-import { randomId, usePoll } from './api.ts'
+import { ApiError, randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 import { DispatchPanel } from './workflows.tsx'
@@ -60,6 +61,52 @@ export function AgentStatus({ agent, zh }: { agent: ApiResponse<'GET issues'>['i
     {labels[agent][zh ? 0 : 1]}</Badge>
 }
 
+function SyncBar({ sync, reload, id, query, cached }: {
+  sync: SyncStatus; reload(): Promise<void>; id?: string; query?: string; cached: boolean
+}) {
+  const { t, call } = usePanel()
+  const zh = t('lang') === 'zh'
+  const numeric = query && /^#?[1-9]\d*$/.test(query) ? query.replace('#', '') : undefined
+  const { run, busy } = useAction(async (action: SyncRequest) => {
+    const target = id ?? numeric
+    if (target && action.kind === 'refresh') await call('POST issues/:id/sync', { id: target })
+    else await call('POST issues/sync', { body: action })
+    await reload()
+  })
+  const loading = sync.refreshing || !!sync.pendingSearch
+  const time = (stamp: number) => new Date(stamp).toLocaleString(zh ? 'zh-CN' : 'en-US')
+  const messages = {
+    network: zh ? '无法连接 GitHub' : 'GitHub unavailable',
+    access: zh ? '请检查 GitHub 登录和仓库权限' : 'Check GitHub login and repository access',
+    rate: zh ? 'GitHub 请求受限' : 'GitHub rate limit',
+    invalid: zh ? 'GitHub 返回的数据无效' : 'Invalid GitHub response',
+    missing: zh ? 'Issue 已删除或不可访问' : 'Issue missing or inaccessible',
+  }
+  const limited = sync.error === 'rate' && sync.retryAt > Date.now()
+  return <div className="dt-sync wb-bar">
+    <span className="dt-hint" role="status">
+      {sync.error && <span className="dt-error">{messages[sync.error]} · </span>}
+      {sync.pendingSearch ? zh ? '正在搜索 GitHub' : 'Searching GitHub' :
+        loading ? sync.hasCache ? zh ? '正在同步 · 显示缓存' : 'Syncing · cached' : zh ? '正在同步' : 'Syncing' : !id && sync.syncingHistory ? zh ? '正在补齐历史' : 'Loading history' :
+          sync.blocked ? zh ? '缓存已锁定' : 'Cache locked' : (sync.error || sync.stale) && cached ? zh ? '显示缓存' : 'Showing cache' :
+            sync.lastSuccess ? zh ? '已同步' : 'Synced' : zh ? '尚未同步' : 'Not synced'}
+      {sync.lastSuccess > 0 && ' · ' + time(sync.lastSuccess)}
+      {sync.retryAt > Date.now() && (zh ? ' · 下次重试 ' : ' · Retry after ') + time(sync.retryAt)}
+      {!id && !numeric && !sync.historyComplete && !sync.blocked && (zh ? ' · 历史尚未同步完整' : ' · Partial history')}
+    </span>
+    <div className="wb-tools">
+      <Button size="sm" disabled={busy || loading || limited} onClick={() => run({ kind: 'refresh' })}>
+        {id ? zh ? '刷新详情' : 'Refresh issue' : zh ? '刷新' : 'Refresh'}</Button>
+      {!id && !numeric && !sync.blocked && !sync.historyComplete && <>
+        {query && <Button size="sm" disabled={busy || loading || limited || query.length > 200}
+          onClick={() => run({ kind: 'search', query })}>{zh ? '继续搜索 GitHub' : 'Search GitHub'}</Button>}
+        <Button size="sm" disabled={busy || limited || sync.syncingHistory}
+          onClick={() => run({ kind: 'history' })}>{zh ? '补齐历史' : 'Sync history'}</Button>
+      </>}
+    </div>
+  </div>
+}
+
 function IssueList({ repository, selected, generation, template }: { template?: string; repository?: string; selected?: string; generation: number }) {
   const { t, call, navigate } = usePanel()
   const zh = t('lang') === 'zh'
@@ -70,9 +117,32 @@ function IssueList({ repository, selected, generation, template }: { template?: 
     const timer = setTimeout(() => { commit(q.trim()); move(0) }, 250)
     return () => clearTimeout(timer)
   }, [q, query])
-  const { data, error } = usePoll(() => call('GET issues', { query: { q: query, state: state === 'all' ? '' : state, offset } }),
-    [query, state, offset, generation])
-  return <section className="dt-section dt-issue-list">
+  const key = JSON.stringify([query, state, offset])
+  const list = useRef<HTMLElement>(null)
+  const { data: latest, error, reload } = usePoll(async () => ({ key, page: await call('GET issues', {
+    query: { q: query, state: state === 'all' ? '' : state, offset },
+  }) }), [key, generation])
+  const [accepted, accept] = useState<typeof latest>()
+  const data = latest?.key === key ? latest.page : undefined
+  const sync = data?.sync
+  const previous = accepted?.key === key ? accepted.page : undefined
+  const changed = !!sync && !!previous && !sync.blocked && previous.items.length > 0 &&
+    (previous.items.length !== data!.items.length || previous.items.some((v, i) =>
+      v.id !== data!.items[i]?.id || v.revision !== data!.items[i]?.revision))
+  useEffect(() => {
+    const container = list.current
+    if (!changed || !container || Math.max(container.scrollTop, container.closest('.wb-content')?.scrollTop ?? 0) < 48) accept(latest)
+  }, [changed, latest])
+  const items = changed ? previous!.items.map(item => {
+    const live = data?.items.find(v => v.id === item.id)
+    return live ? { ...item, agent: live.agent } : item
+  }) : data?.items
+  useEffect(() => {
+    if (!sync?.refreshing && !sync?.pendingSearch) return
+    const timer = setInterval(() => { if (!document.hidden) void reload() }, 1500)
+    return () => clearInterval(timer)
+  }, [sync?.refreshing, sync?.pendingSearch, reload])
+  return <section ref={list} className="dt-section dt-issue-list">
     <div className="wb-bar">
       <Filters label={zh ? 'Issue 状态' : 'Issue state'} value={state} change={v => { filter(v); move(0) }}
         options={(['all', 'open', 'closed'] as const).map(id => ({ id, label: t(`issues.${id}`) }))} />
@@ -83,10 +153,16 @@ function IssueList({ repository, selected, generation, template }: { template?: 
       </div>
     </div>
     {error && <p role="alert" className="dt-error">{error.message}</p>}
+    {sync && <SyncBar sync={sync} reload={reload} query={query} cached={!!items?.length} />}
+    {changed && <Button className="dt-issue-updates" variant="outline" onClick={() => {
+      accept(latest)
+      list.current?.scrollTo?.(0, 0)
+      if (!selected) list.current?.closest('.wb-content')?.scrollTo?.(0, 0)
+    }}>{zh ? '↑ Issue 列表有更新，点击查看' : '↑ Show updated issues'}</Button>}
     <div className="dt-issue-grid">
       <div className="dt-issue-line dt-issue-legend"><span>{repository ?? (zh ? '议题' : 'Issue')}</span>
         <span>{zh ? 'Agent 状态' : 'Agent status'}</span><span>{zh ? '更新于' : 'Updated'}</span></div>
-      {data?.items.map(issue => <button className="dt-issue-line" key={issue.id} type="button"
+      {items?.map(issue => <button className="dt-issue-line" key={issue.id} type="button"
         aria-current={selected === String(issue.id) ? 'true' : undefined}
         onClick={() => navigate({ page: 'issues', query: template ? { template } : undefined, id: String(issue.id) }, !!selected)}>
         <span className="dt-issue-name">
@@ -101,7 +177,7 @@ function IssueList({ repository, selected, generation, template }: { template?: 
           { month: 'short', day: 'numeric' })}</time>
       </button>)}
     </div>
-    {!error && !data?.items.length && <p className="dt-hint">{t(data ? 'issues.empty' : 'loading')}</p>}
+    {!error && !sync?.blocked && !sync?.refreshing && !sync?.pendingSearch && !items?.length && <p className="dt-hint">{t(data ? 'issues.empty' : 'loading')}</p>}
     <Paging offset={offset} more={!!data?.more} move={move} />
   </section>
 }
@@ -180,12 +256,13 @@ function Detail({ id, repository, changed, template }: { template?: string; chan
     if (action.kind === 'comment' || action.kind === 'send') move(0)
     await reload()
   })
-  if (!data) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
+  if (!data || repository && error instanceof ApiError && (error.status === 409 || error.status === 400)) return <p className="dt-hint">{error?.message ?? t('loading')}</p>
   const { issue, tickets, messages } = data
   const { state, revision } = issue
   if (editing) return <Editor issue={issue} done={() => { edit(false); changed(); void reload() }} />
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
+    {data.sync && <SyncBar id={id} cached sync={data.sync} reload={reload} />}
     <section className="dt-section">
       {repository ? <GithubDescription issue={issue} repository={repository} /> : <>
         <div className="dt-filters">

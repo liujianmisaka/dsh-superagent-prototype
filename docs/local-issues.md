@@ -123,6 +123,16 @@ If detection fails, use **Retry detection** or type `owner/repo`. An "Unknown op
 
 To unregister an idle project, select it and choose **Remove project** and confirm. Default stays registered. This releases the account and stops the project without deleting the checkout or databases. Register the same directory and source again to recover its history. The original GitHub repository identity stays reserved to protect issue history.
 
+### GitHub Issue cache and background refresh
+
+Open **GitHub Issue** to read the project's SQLite snapshots. The first visit starts a background fetch. Empty results during the first sync are provisional. The panel shows the last successful check, retry time and history availability. Scroll down to hold the current rows in place, then use the update prompt to accept changes. **Refresh** checks the list, **Refresh issue** checks one Issue. Neither operation dispatches work.
+
+- Search cached titles immediately, or enter `#37` or `37` for an exact lookup. While history is incomplete, **Search GitHub** imports up to 100 matching remote results into the same cache. **Sync history** keeps fetching older pages after leaving the panel. Ordinary visits fetch older pages gradually. Pull requests are excluded.
+- Visible list reads request updates after 60 seconds, detail reads after 30 seconds. Recently visited projects refresh about every ten minutes and stop after 30 minutes of inactivity. Successful pages persist across restarts. Incremental sync overlaps timestamps and advances the checkpoint only at the end of a successful batch.
+- The profile allows three ordinary sync jobs, at most two per GitHub account. Dispatch and approval checks have an independent slot. Rate limits pause requests for the affected account. Network failures retain cached data. Changed identities and revoked repository access lock snapshots pending verification. A missing remote Issue can retain its local history.
+- Direct dispatch and workflow operations that require fresh data still perform unconditional remote reads. Failed checks block execution. Pause and cancel remain local. Local Issue projects never schedule GitHub sync jobs.
+- The existing list and detail endpoints include optional `sync` metadata. Use `GET issues/sync/status`, `POST issues/sync` with `{"kind":"refresh"}`, `{"kind":"history"}` or `{"kind":"search","query":"..." }`, and `POST issues/:id/sync` for a single refresh. Use the project header on every request.
+
 The management API accepts `POST projects/remove` with the selected project header and matching `id`. Use `POST projects/detect` with `path` to read the local GitHub repository name. Use `POST projects/accounts` with `kind: "add"`, `name`, `cli` and `configDir`, or `kind: "check"` or `"remove"` with `id`. Pass `github: {accountId, repository}` when creating a project. Send `PUT projects/source` with that field or `github: null` and the target project header to change the binding.
 
 ## Manual profile setup on Linux or Windows

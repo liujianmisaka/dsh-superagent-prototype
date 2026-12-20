@@ -129,12 +129,12 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
         if (!args.issueId) {
           if (args.runId || args.node) throw new Error('Select an issueId first')
           const result = await issues.browse('', '', args.offset)
-          return { items: result.items, next_offset: result.more ? args.offset + result.items.length : null }
+          return { items: result.items, ...result.sync && { sync: result.sync }, next_offset: result.more ? args.offset + result.items.length : null }
         }
-        await issues.remote?.refresh(args.issueId)
+        await issues.remote?.read(args.issueId)
         const { id, title, revision, state } = issues.issue(args.issueId)
         const { run, history } = workflows.view(id, args.runId)
-        const issue = { issueId: id, title, issueRevision: revision, issueState: state }
+        const issue = { issueId: id, title, issueRevision: revision, issueState: state, ...issues.remote && { sync: issues.remote.status(id) } }
         if (args.node) {
           const node = run?.nodes.find(n => n.id === args.node)
           if (!node || !run) throw new Error('Unknown run node')

@@ -8,6 +8,7 @@ import type { PromptsView, StateView, TicketPageView } from './http.ts'
 import type { LibraryRequest, TemplateLibrary } from './template-library.ts'
 import type { Workflows } from './workflows.ts'
 import type { WorkflowAction } from '../workflow.ts'
+import type { SyncRequest, SyncStatus } from './github-issues.ts'
 import type { IssueRequest, LocalIssues } from './issues.ts'
 import type { HistoryView } from './settings-history.ts'
 import type { OverviewView } from './views/overview.ts'
@@ -41,6 +42,9 @@ export interface Api {
   'GET issues/:id/workflow': { query: { run?: string }; response: ReturnType<Workflows['view']> }
   'POST issues/:id/workflow': { body: WorkflowAction; response: { ok: boolean } }
   'GET issues': { query: { q: string; state: string; offset: number }; response: ReturnType<LocalIssues['list']> }
+  'POST issues/sync': { body: SyncRequest; response: SyncStatus }
+  'POST issues/:id/sync': { response: SyncStatus }
+  'GET issues/sync/status': { response: SyncStatus }
   'GET issues/:id/diff/:ticket/:head': { response: Awaited<ReturnType<LocalIssues['diff']>> }
   'GET issues/:id': { query: { offset: number }; response: ReturnType<LocalIssues['detail']> }
   'POST issues': { body: IssueRequest; response: { id: number } }

@@ -392,3 +392,40 @@ it('binds a module copy to one step and drops its companion when returning to th
   await click('验证配置')
   expect(text()).toContain('验证通过')
 })
+
+it('keeps cached rows and draft instructions visible until a reader accepts list updates and supports explicit GitHub searches', async () => {
+  server.setup.local = true
+  server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0, items: [
+    { id: 'default', name: 'Demo', github: { repository: 'team/demo', login: 'agent', accountId: 'bot' }, restartRequired: false,
+      path: '/demo', ref: 'HEAD', limit: 3, running: 0, queued: 0, paused: false, configured: true },
+  ] }
+  const sync = { hasCache: true, stale: false, blocked: false, refreshing: false, lastSuccess: 1000, historyComplete: false, syncingHistory: false, generation: 1, retryAt: 0 }
+  const row = { id: 1, title: 'Cached', state: 'open' as const, revision: 1, updated: '2026-01-01', agent: 'none' as const }
+  server.issueList = { sync, items: [row], more: false }
+  server.issue = { sync, dispatch: 'idle', thread: 'local', issue: { ...row, body: 'From disk' },
+    tickets: [], more: false, messages: [], pending: false }
+  at({ page: 'issues', id: '1' })
+  await mount()
+  await type(field<HTMLTextAreaElement>(zh['dispatch.instruction']), 'Do not deploy')
+  const list = document.querySelector<HTMLElement>('.dt-issue-list')!
+  list.scrollTop = 200
+  server.issueList = { sync: { ...sync, generation: 2 }, items: [{ ...row, title: 'New title', revision: 2 }], more: false }
+  await click('刷新')
+  expect(list.textContent).toContain('Cached')
+  await click('↑ Issue 列表有更新，点击查看')
+  expect(list.textContent).toContain('New title')
+  server.issue.sync = { ...sync, error: 'network' }
+  await click('刷新详情')
+  expect(text()).toContain('显示缓存')
+  expect(text()).toContain('From disk')
+  expect(field<HTMLTextAreaElement>(zh['dispatch.instruction']).value).toBe('Do not deploy')
+  await type(field<HTMLInputElement>(zh['issues.search']), 'legacy')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+  await settle()
+  await click('继续搜索 GitHub')
+  await click('补齐历史')
+  expect(server.requests.filter(r => r.method === 'POST').map(r => [r.path, r.body])).toEqual([
+    ['issues/sync', { kind: 'refresh' }], ['issues/1/sync', undefined],
+    ['issues/sync', { kind: 'search', query: 'legacy' }], ['issues/sync', { kind: 'history' }],
+  ])
+})

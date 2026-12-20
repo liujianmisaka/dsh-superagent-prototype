@@ -194,7 +194,10 @@ export class Runtime extends Service implements SourceHost {
       if (machine.localRepository) {
         if (project?.github) this.disposers.push(sources.register(projectGithubKind))
         this.issues = new LocalIssues(store, commands, {
-          scope: project ? masterId : undefined, engine, repository: project?.github?.repository,
+          scope: project ? masterId : undefined, engine, github: project?.github && {
+            repository: project.github.repository, account: project.github.accountId, repoId: project.github.repoId,
+            scheduler: project.manager.issueSync,
+          },
           enabled: () => !this.sourceChangePending && setup.configured() && !this.closing() && !!sources.instance('local')?.enabled &&
             (!project?.github || !!sources.instance('github')?.enabled),
           requestPass: () => passes.request(),
@@ -302,6 +305,7 @@ export class Runtime extends Service implements SourceHost {
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
     this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
+    this.issues?.remote?.stop()
     try {
       this.assessor.stop()
       const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]

@@ -321,7 +321,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
 | `src/app/projects.ts` | Mixed project catalog, source bindings, shared worker environment and fair scheduling |
 | `src/app/github-accounts.ts` | Global GitHub CLI identities and per-project repository validation |
-| `src/app/github-issues.ts` | Paginated GitHub Issue snapshots and refresh before workflow approval |
+| `src/app/github-issues.ts` | Persistent GitHub Issue snapshots, conditional refresh, incremental and history pagination, mandatory checks |
+| `src/app/github-sync.ts` | Shared GitHub Issue scheduling, account cooldown and reserved validation capacity |
 | `src/app/template-library.ts` | Project and global workflow revisions, publication and managed skill resolution |
 | `src/app/workflows.ts` | Project templates, snapshots, DAG scheduling and durable worker handoffs |
 | `src/app/issues.ts` | Local issue management, conversation context, policy and channel delivery |
@@ -463,6 +464,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/timeline.spec.ts` | A Thread's pages and a Trigger's neighbours by time and then id, with every received Trigger's time in one form |
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/panel-issues.spec.tsx` | Local issue panel navigation and separate dispatch actions |
+| `tests/github-issues.spec.ts` | Snapshot persistence, freshness, access control, pagination and scheduler regressions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |
 | `tests/panel-skills.spec.tsx` | Standalone skill panel, filters, import selection, risk confirmations and scope changes |
 | `tests/skill-manager.spec.ts` | Independent skill discovery, package copies, revision policies and Harness provider integration |

@@ -1,5 +1,5 @@
 /** Single-operator issues share the orchestrator connection so dispatch and its source message commit together. */
-import { GithubIssues } from './github-issues.ts'
+import { GithubIssues, issueNumber, type GithubCacheOptions, type SyncStatus } from './github-issues.ts'
 import { z } from 'zod'
 import { key, latestAssignment, type Engine, type OutboundMessage, type Ticket } from '../core/index.ts'
 import { ticketStage } from '../core/stage.ts'
@@ -59,28 +59,31 @@ export function bindLocalStore(store: Store, repository?: string): void {
 export class LocalIssues {
   readonly remote?: GithubIssues
   constructor(private readonly store: Store, private readonly commands: Commands,
-    private readonly host: { scope?: string; repository?: string; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
-    if (host.repository) this.remote = new GithubIssues(store, commands, host.repository)
+    private readonly host: { scope?: string; github?: GithubCacheOptions; engine: Pick<Engine, 'receive'>; enabled(): boolean; requestPass(): void }) {
+    if (host.github) this.remote = new GithubIssues(store, commands, host.github)
   }
 
   async browse(query: string, state: string, offset: number) {
-    if (!this.remote) return this.list(query, state, offset)
-    const more = await this.remote.browse(query, () => this.rows(query, state, offset).length > 50)
-    const page = this.list(query, state, offset)
-    return { ...page, more: page.more || more }
+    this.remote?.browse(query)
+    return this.list(query, state, offset)
   }
   async read(id: number, offset: number) {
-    await this.remote?.refresh(id)
+    await this.remote?.read(id)
     return this.detail(id, offset)
   }
 
   private rows(query: string, state: string, offset: number) {
+    const exact = this.remote && issueNumber(query)
+    if (exact) return this.store.db.prepare("SELECT id,title,state,revision,updated FROM local_issue WHERE id=? AND (?='' OR state=?) LIMIT 1 OFFSET ?")
+      .all(exact, state, state, offset)
     return this.store.db.prepare(`SELECT id,title,state,revision,updated FROM local_issue
       WHERE (?='' OR state=?) AND (instr(lower(title),lower(?)) OR CAST(id AS TEXT)=?) ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
       .all(state, state, query, query.replace(/^#/, ''), offset)
   }
 
   list(query: string, state: string, offset: number) {
+    const status = this.sync(issueNumber(query))
+    if (status.sync?.blocked) return { items: [], more: false, ...status }
     const rows = this.rows(query, state, offset) as unknown as Omit<Issue, 'body'>[]
     // Only project the newest run's status. Never hydrate whole workflow snapshots or refresh each remote issue.
     const latest = this.store.db.prepare(`SELECT active, value ->> '$.state' AS state, value ->> '$.updated' AS updated,
@@ -92,7 +95,11 @@ export class LocalIssues {
       const agent = this.agentStatus(row.id, run)
       return { ...row, agent }
     })
-    return { items, more: rows.length > 50 }
+    return { items, more: rows.length > 50, ...status }
+  }
+
+  private sync(id?: number): { sync?: SyncStatus } {
+    return this.remote ? { sync: this.remote.status(id) } : {}
   }
 
   private agentStatus(id: number, run?: Record<string, unknown>): AgentState {
@@ -156,7 +163,7 @@ export class LocalIssues {
         base: typeof base === 'string' ? base : undefined, deliveries }]
     })
     const messages = this.messages(id, offset, 51)
-    return { issue, tickets, dispatch: this.dispatchState(id), thread: github && !thread ? 'github' : 'local', messages: messages.slice(0, 50).reverse(), more: messages.length > 50, pending: !!(thread?.evaluating || thread?.pending.length || github?.evaluating || github?.pending.length) }
+    return { ...this.sync(id), issue, tickets, dispatch: this.dispatchState(id), thread: github && !thread ? 'github' : 'local', messages: messages.slice(0, 50).reverse(), more: messages.length > 50, pending: !!(thread?.evaluating || thread?.pending.length || github?.evaluating || github?.pending.length) }
   }
   recordDelivery(ticket: Ticket, head: string, summary: string): void {
     const assignment = latestAssignment(ticket)

@@ -72,7 +72,7 @@ export class GithubAccounts {
     try {
       const info = user.parse(JSON.parse(await client(['api', 'user'])))
       return { client, info }
-    } catch { throw new ProjectError('GitHub identity check failed. Check the CLI, config directory and login.') }
+    } catch (cause) { throw new ProjectError('GitHub identity check failed. Check the CLI, config directory and login.', { cause }) }
   }
   private async checked(a: Account, signal: AbortSignal) {
     const { client, info } = await this.verify(a, signal)
@@ -106,7 +106,7 @@ export class GithubAccounts {
   }
   private async repository(client: (args: string[]) => Promise<string>, name: string) {
     const info = await client(['api', 'repos/' + name])
-      .then(text => repo.parse(JSON.parse(text))).catch(() => { throw new ProjectError('Cannot read the GitHub repository or its permissions') })
+      .then(text => repo.parse(JSON.parse(text))).catch(cause => { throw new ProjectError('Cannot read the GitHub repository or its permissions', { cause }) })
     if (!info.permissions.push) throw new ProjectError('GitHub account needs push permission on this repository')
     return info
   }

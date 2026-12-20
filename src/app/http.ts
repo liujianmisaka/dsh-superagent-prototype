@@ -170,6 +170,11 @@ function routes(runtime: HttpHost): Routes {
     if (!runtime.issues) throw new RouteError(404, 'Local issues are disabled')
     return runtime.issues
   }
+  const remote = () => {
+    const github = issues().remote
+    if (!github) throw new RouteError(404, 'GitHub Issue sync is disabled')
+    return github
+  }
   const workflows = () => {
     if (!runtime.workflows) throw new RouteError(404, 'Local workflows are disabled')
     return runtime.workflows
@@ -205,6 +210,17 @@ function routes(runtime: HttpHost): Routes {
     'GET issues/:id/workflow': ({ params, query }) => workflows().view(issueId.parse(params.id), query.run),
     'POST issues/:id/workflow': async ({ params, body }) => workflows().change(issueId.parse(params.id), await body(512 * 1024)),
     'GET issues': ({ query }) => issues().browse(query.q ?? '', query.state ?? '', offset.parse(query.offset)),
+    'GET issues/sync/status': () => remote().status(),
+    'POST issues/sync': async ({ body }) => remote().request(z.union([
+      z.strictObject({ kind: z.enum(['refresh', 'history']) }),
+      z.strictObject({ kind: z.literal('search'), query: z.string().trim().min(1).max(200) }),
+    ]).parse(await body())),
+    'POST issues/:id/sync': ({ params }) => {
+      const id = issueId.parse(params.id)
+      const github = remote()
+      void github.refresh(id, false, true)
+      return github.status(id)
+    },
     'GET issues/:id/diff/:ticket/:head': ({ params }) => issues().diff(issueId.parse(params.id), params.ticket, params.head),
     'GET issues/:id': ({ params, query }) => issues().read(issueId.parse(params.id), offset.parse(query.offset)),
     'POST issues': async ({ body }) => issues().change(undefined, await body()),

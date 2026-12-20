@@ -459,6 +459,10 @@ a.dt-btn, a.dt-btn:hover { text-decoration: none; }
 
 .dt-issues { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; }
 .dt-issue-list { container:issueList / inline-size; }
+.dt-sync { border-bottom:1px solid var(--wb-line); padding-block:3px 6px; gap:4px 8px; }
+.dt-sync .dt-hint { font-size:12px; }
+.dt-issue-list .dt-sync .wb-tools { flex:0 1 auto; gap:4px; }
+.dt-issue-updates { position:sticky; top:0; background:var(--wb-bg); color:var(--wb-accent); z-index:1; }
 .wb .dt-issue-list .dt-input { flex:1 1 140px; max-width:245px; }
 .dt-issue-list .wb-tools { flex:1 1 240px; justify-content:flex-end; }
 .dt-issue-line { display:grid; grid-template-columns:minmax(0,1fr) 112px 84px; gap:10px; align-items:center; width:100%; min-height:48px; padding:6px 10px; border:none; border-bottom:1px solid var(--wb-line); background:none; text-align:left; font:inherit; color:inherit; cursor:pointer; }

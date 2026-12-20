@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { resolveDeployment, workerProbe, type Machine } from '../deployment.ts'
 import { applyEnvironment, localVariables, sameDirectory, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
 import { ProjectError, registerHttp } from './http.ts'
+import { GithubSyncScheduler } from './github-sync.ts'
 import { GithubAccounts, githubOrigin, githubTarget, verifyOrigin, type GithubProject } from './github-accounts.ts'
 import { Runtime } from './runtime.ts'
 import { executorLoad } from './views/tickets.ts'
@@ -41,6 +42,7 @@ export class Projects {
   private readonly release: () => void
   private readonly db: DatabaseSync
   readonly accounts: GithubAccounts
+  readonly issueSync = new GithubSyncScheduler()
   private readonly lifetime = new AbortController()
   private readonly entries = new Map<string, Entry>()
   private readonly published = new Set<string>()
@@ -202,6 +204,7 @@ export class Projects {
       this.accounts.save(id, next)
       runtime.sourceChangePending = entry.github?.accountId !== next?.accountId || entry.github?.repository !== next?.repository
       this.wake()
+      runtime.issues?.remote?.suspend(runtime.sourceChangePending)
       return { restartRequired: runtime.sourceChangePending }
     })
   }
