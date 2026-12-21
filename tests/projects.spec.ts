@@ -8,6 +8,7 @@ import * as subprocess from '../src/infra/commands.ts'
 import { Config, machineOf } from '../src/deployment.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 import { gitEnv } from './fixtures/git.ts'
+import { KV } from '../src/kv.ts'
 
 let host: Host
 let repo: string, root: string, state: string
@@ -101,6 +102,25 @@ it('creates Default once, validates projects and keeps per-project issues, setti
   }
   expect((await host.api('GET', 'issues/1')).body.issue).toMatchObject({ title: 'default issue' })
   expect((await host.api('GET', 'issues/1', undefined, id)).body.issue).toMatchObject({ title: 'second issue' })
+}, 30000)
+
+it('moves an old project router once and keeps the event namespace and saved issues across restarts', async () => {
+  const id = String((await add()).body.id)
+  await create('Legacy issue', id)
+  const previous = host.projects!.runtime(id)!
+  previous.store.delete(KV.runtime.sourceNamespace)
+  const legacy = previous.masterId
+  await host.stop()
+  host = await startRuntime(undefined, repo, state)
+  const current = host.projects!.runtime(id)!
+  expect(current.masterId).not.toBe(legacy)
+  expect(current.store.get(KV.runtime.sourceNamespace)).toBe(legacy)
+  expect(current.store.get(KV.runtime.masterId)).toBe(current.masterId)
+  expect(host.controller.create).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: repo, sessionId: current.masterId }))
+  await host.stop()
+  host = await startRuntime(undefined, repo, state)
+  expect(host.projects!.runtime(id)!.masterId).toBe(current.masterId)
+  expect((await host.api('GET', 'issues/1', undefined, id)).body.issue).toMatchObject({ title: 'Legacy issue' })
 }, 30000)
 
 it('keeps other projects online when an existing repository is missing', async () => {

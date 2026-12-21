@@ -9,7 +9,7 @@ import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Execu
   from '../core/index.ts'
 import type { Machine } from '../deployment.ts'
 import { prepareLocalWorktree } from '../infra/local-git.ts'
-import { runAsWorker, verifyDirectory } from '../infra/environment.ts'
+import { runAsWorker, sameDirectory, verifyDirectory } from '../infra/environment.ts'
 import type { Settings } from '../policy.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
@@ -241,7 +241,18 @@ export class DshExecutor implements Executor {
   }
   /** Populates a newly accepted ticket's `execution` attributes (worktree name, workspace directory, and assignment text). */
   prepare(ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Ticket {
-    return { ...ticket, execution: ticketExecution(ticket, outcome, this.host.store.settings(), this.host.machine.stateDir) }
+    const execution = ticketExecution(ticket, outcome, this.host.store.settings(), this.host.machine.stateDir)
+    const root = this.host.machine.localRepository
+    const trigger = root && sourceTrigger(this.host, ticket)
+    if (root && trigger && trigger.source === 'local') {
+      const { environment, branch } = trigger.meta
+      if (environment === 'read-only' || environment === 'in-place') {
+        execution.mode = environment
+        execution.directory = root
+        if (environment === 'in-place' && typeof branch === 'string') execution.branch = branch
+      } else execution.mode = 'isolated'
+    }
+    return { ...ticket, execution }
   }
   /**
    * Runs the configured `executor.prepare` command for a new ticket workspace in its parent directory with the ticket's
@@ -251,6 +262,24 @@ export class DshExecutor implements Executor {
    */
   private async prepareDirectory(ticket: Ticket): Promise<void> {
     const directory = ticket.execution?.directory ?? ''
+    const mode = ticket.execution?.mode
+    if (mode === 'in-place' || mode === 'read-only') {
+      const root = this.host.machine.localRepository
+      if (!root || !sameDirectory(root, directory)) throw new PrepareFailed('Project directory changed')
+      const signal = AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
+      const git = async (...args: string[]) => (await runAsWorker(this.host.context.subprocess, ['git', ...args], root, signal)).trim()
+      if (!sameDirectory(await git('rev-parse', '--show-toplevel'), root)) throw new PrepareFailed('Invalid checkout')
+      const meta = sourceTrigger(this.host, ticket)?.meta
+      if ((mode === 'in-place' || meta?.workflow) && await git('rev-parse', 'HEAD') !== meta?.localBase)
+        throw new PrepareFailed('项目 HEAD 与审批基准不一致，请重新派发或使用隔离开发 / Project HEAD differs from approved base')
+      if (mode === 'in-place') {
+        if (!ticket.execution?.branch || await git('branch', '--show-current') !== ticket.execution.branch)
+          throw new PrepareFailed('项目分支已改变 / Project branch changed')
+        if (await git('status', '--porcelain'))
+          throw new PrepareFailed('原地开发需要干净的工作区 / In-place work requires a clean checkout')
+      }
+      return
+    }
     await mkdir(dirname(directory), { recursive: true })
     const command = this.host.store.settings().executor.prepare.trim()
     const env = Object.fromEntries(this.host.environment(ticket).map(variable => [variable.key, variable.value]))
@@ -286,7 +315,7 @@ export class DshExecutor implements Executor {
     const ticket = this.host.store.tickets.get(ticketId)
     const assignment = ticket && latestAssignment(ticket)
     if (!ticket || !liveTicket(ticket) || assignment?.id !== assignmentId || assignment.state !== 'pending') return
-    this.slots.reserve(ticketId, 'launch')
+    this.reserve(ticketId, 'launch')
     try { await this.launch(ticket, assignment); this.transient.delete(`launch:${assignmentId}`) }
     catch (error) {
       // Shutdown or pause re-queues the launch for resume, and transient network/provider errors retry with backoff.
@@ -320,7 +349,7 @@ export class DshExecutor implements Executor {
         if (!woken && !this.running(ticket)) {
           // A person's message wakes its worker ahead of new launches, in the slot kept for it.
           const person = ticket.undelivered.some(id => fromPerson(ticket.inputs.find(item => item.id === id)))
-          this.slots.reserve(ticketId, person ? 'person' : 'wake')
+          this.reserve(ticketId, person ? 'person' : 'wake')
           woken = true
         }
         const input = ticket.inputs.find(item => item.id === inputId)
@@ -417,6 +446,18 @@ export class DshExecutor implements Executor {
   }
   /** Include synchronous startup reservations in cross-project limits and counters. */
   occupied(): Set<string> { return this.slots.occupied() }
+  /** Root readers can coexist. Root writers must have the checkout to themselves. */
+  private reserve(id: string, by: 'launch' | 'wake' | 'person') {
+    const mode = this.host.store.tickets.get(id)?.execution?.mode
+    if (mode === 'in-place' || mode === 'read-only') {
+      for (const other of this.occupied()) {
+        if (other === id) continue
+        const active = this.host.store.tickets.get(other)?.execution?.mode
+        if (active === 'in-place' || (active === 'read-only' && mode === 'in-place')) throw new Later('Project checkout is busy')
+      }
+    }
+    this.slots.reserve(id, by)
+  }
   /** Number of open tickets whose worker holds a worker slot: its turn runs, or its shell jobs or subagents still run after its turn ended. */
   activeCount(): number { return this.host.store.tickets.open().filter(ticket => this.running(ticket)).length }
   /** Whether a ticket's worker holds a worker slot: its turn runs, or its shell jobs or subagents do after its turn ended. */
@@ -581,7 +622,7 @@ export class DshExecutor implements Executor {
       if (this.host.paused()) { this.after(SLOT_WAIT_MS, go); return }
       const sessionId = workerSessionId(ticketId)
       const waking = !this.running(ticket)
-      try { if (waking) this.slots.reserve(ticketId, 'wake') } catch (failure) {
+      try { if (waking) this.reserve(ticketId, 'wake') } catch (failure) {
         if (!(failure instanceof Later)) throw failure
         this.after(SLOT_WAIT_MS, go); return
       }

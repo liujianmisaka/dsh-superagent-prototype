@@ -1,12 +1,40 @@
 /** Per-issue controls keep unsaved JSON separate from polled execution snapshots. */
 import { useRef, useState, type ReactNode } from 'react'
 import type { Issue, IssueRequest } from '../app/issues.ts'
-import type { Template, WorkflowAction } from '../workflow.ts'
+import type { ExecutionMode, Template, WorkflowAction } from '../workflow.ts'
+import { directMode, stageMode } from '../execution-mode.ts'
 import { randomId, usePoll } from './api.ts'
 import { Button, SegmentedControl } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
+
+const environments = {
+  auto: ['自动选择', 'Automatic'], 'read-only': ['只读分析', 'Read-only analysis'],
+  isolated: ['隔离开发', 'Isolated worktree'], 'in-place': ['原地开发', 'In-place development'],
+} as const
+export function environmentName(mode: ExecutionMode = 'auto', zh: boolean) {
+  return environments[mode]?.[zh ? 0 : 1] ?? mode
+}
+export function EnvironmentChoice({ value = 'auto', change, disabled, workflow, step }: {
+  value?: ExecutionMode; change(mode: ExecutionMode): void; disabled?: boolean; workflow?: boolean; step?: boolean
+}) {
+  const zh = usePanel().t('lang') === 'zh'
+  const title = zh ? '执行环境' : 'Execution environment'
+  const hint = value === 'in-place' ? zh ? '写入任务会直接修改当前分支。请先提交改动或使用 git stash，保持工作区干净。' :
+    'Writes to the current branch. Commit or stash local changes before starting.' :
+    value === 'isolated' ? zh ? '使用独立 Git 工作树，不包含未提交的修改。' : 'Uses a separate Git worktree without uncommitted changes.' :
+    value === 'read-only' ? zh ? '禁用写入和命令执行。只读流程不能包含写入任务。' : 'No shell or writes. Code tasks are incompatible.' :
+    workflow ? zh ? '沿用步骤设置。只读角色保留只读权限，写入默认隔离。' : 'Use step settings. Read roles stay read-only and writes default to isolation.' :
+    step ? zh ? '按角色选择，只读角色不获得写入权限。' : 'Follow role permissions. Read roles never gain write access.' :
+    zh ? '分析、评估等请求只读查看当前工程，其余任务默认隔离。' : 'Analyze the current checkout for analysis requests. Isolate other tasks.'
+  return <label className="dt-field">{title}
+    <select className="dt-select" aria-label={title} disabled={disabled} value={value} onChange={e => change(e.target.value as ExecutionMode)}>
+      {(Object.keys(environments) as ExecutionMode[]).map(mode => <option key={mode} value={mode}>{environmentName(mode, zh)}</option>)}
+    </select>
+    <small className={value === 'in-place' ? 'dt-error' : undefined}>{hint}</small>
+  </label>
+}
 
 type Dispatch = ReturnType<import('../app/issues.ts').LocalIssues['dispatchState']>
 
@@ -18,6 +46,7 @@ export function DispatchPanel({ issue, template, dispatch, local, busy, send, re
   const { t } = usePanel()
   const [mode, choose] = useState<'direct' | 'workflow'>(template && dispatch === 'idle' ? 'workflow' : 'direct')
   const [text, write] = useState('')
+  const [environment, setEnvironment] = useState<ExecutionMode>('auto')
   const [posting, setPosting] = useState(false)
   const [selected, select] = useState(template ?? '')
   if (!dispatch) return <p role="alert" className="dt-error">{t('dispatch.restart')}</p>
@@ -26,9 +55,17 @@ export function DispatchPanel({ issue, template, dispatch, local, busy, send, re
   const locked = busy || posting
   const follow = dispatch === 'direct'
   const submit = async (comment: boolean) => {
-    if (await send(comment ? { kind: 'comment', text } : { kind: 'send', text, revision: issue.revision })) write('')
+    if (await send(comment ? { kind: 'comment', text } : { kind: 'send', text, revision: issue.revision,
+      ...(!follow && environment !== 'auto' ? { environment } : {}) })) {
+      write('')
+      if (!comment) setEnvironment('auto')
+    }
   }
   const compose = <div className="dt-section">
+    {open && dispatch === 'idle' && <EnvironmentChoice value={environment} change={setEnvironment} disabled={locked} workflow={workflow} />}
+    {open && dispatch === 'idle' && !workflow && environment === 'auto' && <small role="status">
+      {t('lang') === 'zh' ? '本次将使用' : 'Will use'} · {environmentName(directMode(environment, issue, text), t('lang') === 'zh')}
+    </small>}
     <label className="dt-field">{t('dispatch.instruction')}
       <textarea className="dt-textarea" rows={3} value={text} maxLength={24000} disabled={locked} onChange={e => write(e.target.value)}
         aria-label={t('dispatch.instruction')} placeholder={t(workflow ? 'dispatch.workflowNote' : 'issues.note')} />
@@ -49,8 +86,8 @@ export function DispatchPanel({ issue, template, dispatch, local, busy, send, re
     </div>
     <p className="dt-hint">{(issue.gitlab || issue.jira) && !open ? t('lang') === 'zh' ? '当前状态或项目规则不允许派发。' : 'Dispatch blocked by status or project rules.' : t(!open ? 'workflow.closed' : dispatch === 'workflow' ? 'dispatch.active' :
       dispatch === 'pending' ? 'dispatch.pending' : follow ? 'dispatch.inProgress' : workflow ? 'dispatch.workflowHint' : 'dispatch.directHint')}</p>
-    {workflow ? <Workflow issue={issue} selected={selected} select={select} available={dispatch === 'idle'} instruction={text.trim()} busyOutside={busy}
-      posting={setPosting} refresh={refresh} clear={() => write('')}>
+    {workflow ? <Workflow issue={issue} selected={selected} select={select} available={dispatch === 'idle'} environment={environment} instruction={text.trim()} busyOutside={busy}
+      posting={setPosting} refresh={refresh} clear={() => { write(''); setEnvironment('auto') }}>
       {open && dispatch === 'idle' && compose}
     </Workflow> : (open || local) && compose}
     {workflow && local && (!open || dispatch !== 'idle') && <details>
@@ -65,7 +102,8 @@ function RunSection({ collapsed, title, children }: { collapsed: boolean; title:
   </details> : <>{children}</>
 }
 
-function Workflow({ issue, selected, select, available, instruction, busyOutside, posting, refresh, clear, children }: {
+function Workflow({ issue, selected, select, available, environment, instruction, busyOutside, posting, refresh, clear, children }: {
+  environment: ExecutionMode
   issue: Issue; selected: string; select(id: string): void; available: boolean; instruction: string; busyOutside: boolean; posting(busy: boolean): void
   refresh(): Promise<void>; clear(): void; children: ReactNode
 }) {
@@ -77,7 +115,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
   const [confirm, setConfirm] = useState('')
   const request = useRef<{ key: string; id: string }>()
   const nextRequest = (choice: string) => {
-    const key = JSON.stringify([choice, issue.revision, instruction])
+    const key = JSON.stringify([choice, issue.revision, instruction, environment])
     if (request.current?.key !== key) request.current = { key, id: randomId() }
     return request.current.id
   }
@@ -106,7 +144,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
   const current = run && { revision: run.revision, runId: run.id }
   const closed = issue.state === 'closed' || (issue.external ?? issue.gitlab ?? issue.jira)?.dispatchable === false || !!(issue.jira || issue.gitlab) && !!run && active && run.issue.revision !== issue.revision
   const start = (auto: boolean) => submit({ kind: 'start', requestId: nextRequest([template.id, revision, auto].join('/')), auto, instruction: instruction || undefined,
-    issueRevision: issue.revision, templateId: template.id, revision })
+    issueRevision: issue.revision, templateId: template.id, revision, environment })
   return <div className="dt-form">
     {error && <p className="dt-error">{error.message}</p>}
     {!active && !history && <div className="dt-filters">
@@ -131,7 +169,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
     </> : available && !active && !history && !closed && <>
       {children}
       {missing ? <p className="dt-error" role="alert">{t('lang') === 'zh' ? '预选版本已不可用，请重新选择工作流。' : 'The selected revision is unavailable. Select a workflow.'}</p> : resource ? <div className="dt-toolbar">
-        <Button disabled={busy} variant="primary" onClick={() => submit({ kind: 'launch', instruction: instruction || undefined,
+        <Button disabled={busy} variant="primary" onClick={() => submit({ kind: 'launch', environment, instruction: instruction || undefined,
           requestId: nextRequest(resource.reference + '/' + library.generation),
           reference: resource.reference, generation: library.generation, issueRevision: issue.revision })}>{t('workflow.launch')}</Button>
       </div> : <>
@@ -161,6 +199,8 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
           </> : <Button disabled={busy} onClick={() => setConfirm(run.id)}>{t('workflow.stop')}</Button>}
         </>}
       </div>
+      <div className={run.branch ? 'dt-error' : 'dt-hint'}>{t('lang') === 'zh' ? '执行环境' : 'Environment'} · {environmentName(run.environment ?? 'isolated', t('lang') === 'zh')}
+        {run.branch && (t('lang') === 'zh' ? ' · 含原地开发，将直接修改分支 ' : ' · In-place changes on branch ') + run.branch}</div>
       {run.instruction && <div className="dt-section"><strong>{t('dispatch.savedInstruction')}</strong>
         <p className="dt-event-text">{run.instruction}</p></div>}
       {(run.remoteHold || run.jiraHold) && <span className="dt-error">{t('lang') === 'zh' ?
@@ -190,6 +230,7 @@ function Workflow({ issue, selected, select, available, instruction, busyOutside
       </>)}
       {run.nodes.map(node => <div className="dt-card" key={node.id}>
         <div className="dt-filters"><strong>{node.title}</strong> · {t(`workflow.${node.state}`)}
+          {node.role && environmentName(node.attempts.at(-1)?.environment ?? stageMode(run, node), t('lang') === 'zh')}
           {node.state === 'blocked' && <Button disabled={busy || closed} onClick={() => submit({ ...current, kind: 'retry', node: node.id })}>{t('workflow.retry')}</Button>}
         </div>
         <div className="dt-mono">{node.id} {node.dependsOn.length > 0 && '← ' + node.dependsOn.join(', ')} · {node.role} · {node.contract} · {node.writes.join(', ') || t('workflow.reads')}</div>

@@ -2,8 +2,11 @@
 import { z } from 'zod'
 import { STAGES } from './stages.ts'
 import { RoleModelSchema } from './policy.ts'
+import { environments } from './execution-mode.ts'
+export type { ExecutionMode } from './core/model.ts'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
+export const executionMode = z.enum(environments)
 const title = z.string().trim().min(1).max(240)
 const description = z.string().trim().min(1).max(4000)
 const role = z.strictObject({
@@ -97,10 +100,10 @@ const revision = z.number().int().nonnegative()
 const run = { runId: z.string().uuid(), revision }
 const instruction = z.string().trim().max(24000).optional()
 export const workflowAction = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('launch'), instruction, requestId: z.string().uuid(), reference: z.string().regex(/^(?:builtin|global|project):[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$/), generation: z.string().max(80), issueRevision: revision }),
+  z.strictObject({ kind: z.literal('launch'), instruction, environment: executionMode.optional(), requestId: z.string().uuid(), reference: z.string().regex(/^(?:builtin|global|project):[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$/), generation: z.string().max(80), issueRevision: revision }),
   z.strictObject({ kind: z.literal('confirm'), ...run }),
   z.strictObject({ kind: z.literal('save'), revision, template: templateSchema }),
-  z.strictObject({ kind: z.literal('start'), instruction, requestId: z.string().uuid(), templateId: id, revision, issueRevision: revision, auto: z.boolean() }),
+  z.strictObject({ kind: z.literal('start'), instruction, environment: executionMode.optional(), requestId: z.string().uuid(), templateId: id, revision, issueRevision: revision, auto: z.boolean() }),
   z.strictObject({ kind: z.literal('approve'), ...run, tasks }),
   z.strictObject({ kind: z.enum(['pause', 'resume', 'cancel']), ...run }),
   z.strictObject({ kind: z.literal('retry'), ...run, node: z.string().max(180) }),

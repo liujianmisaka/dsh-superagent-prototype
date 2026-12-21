@@ -9,6 +9,7 @@ import { usePoll } from './api.ts'
 import { resolveSkills, type Stage } from '../stages.ts'
 import { usePanel } from './provider.tsx'
 import { ResourceEditor } from './resource-editor.tsx'
+import { EnvironmentChoice, environmentName } from './workflows.tsx'
 import { StageBindings } from './stages.tsx'
 import { effective, findResource, fresh, json, label, newStep, stepTitle, type Flow, type Space, type Binding } from './workflow-draft.ts'
 
@@ -166,6 +167,7 @@ export function WorkflowForm({ data, flow, extras, scope, editing, customize, up
           design && zh ? '分析现有实现，给出可落地的技术方案。' : s.type === 'module' ? zh ? '复用一组步骤，完成后向后续步骤交付结果。' : 'Run a reusable group of steps.' :
           s.output === 'review.v1' && zh ? '检查变更是否符合需求，报告风险与验证结果。' : s.acceptance?.join(' · ')}</p>
         <dl>
+          {'role' in s && <><dt>{zh ? '执行环境' : 'Environment'}</dt><dd>{environmentName(s.environment, zh)}</dd></>}
           <dt>{zh ? '由谁执行' : 'Assigned to'}</dt><dd>{who}{s.type === 'task-graph' && ' → ' + (s.allowRoles ?? []).map(r => label(r, zh)).join(' / ')}</dd>
           <dt>{zh ? '需要什么' : 'Requires'}</dt><dd>{deps.length ? deps.map(title).join(' + ') : zh ? 'Issue 标题、正文和补充指令' : 'Issue and instructions'}</dd>
           <dt>{zh ? '完成后得到' : 'Produces'}</dt><dd>{output}</dd>
@@ -198,6 +200,7 @@ export function WorkflowForm({ data, flow, extras, scope, editing, customize, up
           {s.type === 'agent' && <Choice title={zh ? '输出格式' : 'Output'} value={s.output ?? ''} values={outputs}
             display={v => label(v, zh)} change={output => patch({ ...s, output })} />}
         </div>
+        {'role' in s && <EnvironmentChoice step value={s.environment} change={environment => patch({ ...s, environment })} />}
         <small>{s.id} · {label(s.type, zh)} · {who}</small>
         {s.type === 'agent' && role && ((role.access === 'write') !== (s.output === 'code.v1') && s.output?.endsWith('.v1')
           || (role.access === 'write') !== !!s.writes?.length) && <p role="alert" className="dt-error">
@@ -231,6 +234,8 @@ export function WorkflowForm({ data, flow, extras, scope, editing, customize, up
           {binding.kind === 'Module' && binding.steps.map((nested, i) => nested.type === 'agent' && <div className="dt-section" key={i}>
             <Choice title={stepTitle(nested, zh) + (zh ? ' · 角色' : ' · Role')} values={roles} value={nested.role} display={v => label(v, zh)}
               change={role => editBinding(json({ ...binding, steps: binding.steps.map(v => v === nested ? { ...nested, role } : v) }))} />
+            <EnvironmentChoice step value={nested.environment}
+              change={environment => editBinding(json({ ...binding, steps: binding.steps.map(v => v === nested ? { ...nested, environment } : v) }))} />
             <label className="dt-field">{stepTitle(nested, zh)} · {supplement}
               <textarea className="dt-textarea" rows={3} value={nested.acceptance?.join('\n') ?? ''}
                 onChange={e => editBinding(json({ ...binding, steps: binding.steps.map(v => v === nested ? { ...nested, acceptance: e.target.value.split('\n') } : v) }))} />

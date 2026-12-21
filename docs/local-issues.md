@@ -1,6 +1,6 @@
 # Local issues on Windows and Linux
 
-A local profile manages one trusted Git repository by default, or several in multi-project mode. The operator drafts issues in the web panel and explicitly sends work to the agent. Each new ticket uses a local branch in a separate worktree. GitHub, a remote and the gh CLI are optional. Model inference still uses the provider configured in DeepSeek Harness (DSH).
+A local profile manages one trusted Git repository by default, or several in multi-project mode. The operator drafts issues in the web panel and explicitly sends work to the agent. New sessions are grouped by project. Task execution can use a separate worktree or the project checkout. GitHub, a remote and the gh CLI are optional. Model inference still uses the provider configured in DeepSeek Harness (DSH).
 
 ## Windows quick start
 
@@ -127,7 +127,7 @@ Start the existing multi-project profile after rebuilding. Skip initialization. 
    On Linux, set `export GH_CONFIG_DIR="$HOME/.config/gh-superagent-bot"` before the same login and identity checks. Use a shell without token overrides. SuperAgent clears inherited GitHub token variables for managed requests.
 2. In **Projects and accounts → Accounts → GitHub accounts**, enter a label, the CLI executable and the absolute configuration directory. Verify the login. Credentials stay with the CLI. If a login expires, sign back in as the same user in the same directory and verify again. You can remove an account after unbinding its projects and restarting. Removal leaves the CLI login intact.
 3. In **Add project**, select the local checkout, choose **GitHub Issue** and confirm the account. SuperAgent reads the repository name from the local Git `origin` (GitHub.com HTTPS or SSH). If no `origin` exists, enter `owner/repo` manually. For an existing project choose **Configure source** without adding the checkout again. The account needs push permission. Multiple projects can use one account. A repository belongs to one project to keep issue histories distinct. Update your local base before starting work.
-4. Open **GitHub Issue**, select an issue or search by number, then choose **Dispatch task → Workflow**. Preview a template and approve the plan. Changes to the title, body or open state can invalidate a plan. Review results in the panel. Create or edit issues and post public comments on GitHub. Panel dispatch and workflow output stay local. Work runs in local worktrees without automatic push or pull request creation. For native mention handling, configure the project's GitHub source allowlist. Native replies use its bound account.
+4. Open **GitHub Issue**, select an issue or search by number, then choose **Dispatch task → Workflow**. Preview a template and approve the plan. Changes to the title, body or open state can invalidate a plan. Review results in the panel. Create or edit issues and post public comments on GitHub. Panel dispatch and workflow output stay local. Panel dispatch never automatically pushes or creates a pull request. For native mention handling, configure the project's GitHub source allowlist. Native replies use its bound account.
 5. To change an existing project's account or source, finish outstanding work, choose **Configure source**, save and restart the instance before sending new work. Dispatch for this project pauses until restart. Local data stays in `projects/<id>`, GitHub data in `github-projects/<id>` under the state directory. Each has its own settings, sessions, issues and run history. Switching back restores that source. To use a different GitHub repository, register a different checkout as a new project.
 
 If detection fails, use **Retry detection** or type `owner/repo`. An "Unknown operation" response after an upgrade usually means the server still runs the previous version. Restart SuperAgent, then refresh the browser. Saving still checks the selected account, repository and any existing origin.
@@ -227,9 +227,24 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 
 1. Save a title and Markdown description. A draft or **Add comment** creates no trigger. Discussion is visible as context, including comments recorded without dispatch.
 2. In **Dispatch task → Direct**, choose **Assign current issue** with an empty message to submit the current title and description. With text in the input, **Send to agent** submits that text as the instruction. Each explicit submission snapshots the Git base commit and passes through the existing policy and routing logic. The local source starts with `operator` allowed. Removing it disables dispatch. Pausing processing queues work.
-3. Open the linked ticket to inspect the session, retry or stop it. A new ticket starts from the submitted revision. Uncommitted files in the original working tree are excluded. An attached follow-up continues the ticket's existing worktree. The local mode uses its built-in worktree preparation.
+3. Open the linked ticket to inspect the session, retry or stop it. Follow-ups keep the active ticket's execution environment. Finish or stop that ticket before choosing another environment.
 4. Review the worker's summary, branch, directory and recorded commit. For code changes the worker must commit before reporting ready. Expand the commit in the panel to view its diff or copy a Git command for the full patch. Analysis tasks may finish with an unchanged HEAD. Review and merge manually. Keep any worktree with unreviewed changes.
 5. Closing an issue blocks new dispatches and preserves comments and pending deliveries. It does not cancel existing tickets. For direct assignment, reopening creates no work until another explicit send. In an approved workflow, reopening allows queued nodes to resume.
+
+### Execution environment
+
+Choose an environment in **Dispatch task**. The direct dispatch preview shows the choice before sending. Local, GitHub, GitLab and Jira issues in a bound project use the same controls.
+
+| Choice | Directory and permissions |
+| --- | --- |
+| Automatic | Direct dispatch uses language cues such as “只评估” or “review” to select read-only analysis. Other requests default to isolation. Workflow dispatch follows the step settings. |
+| Read-only analysis | Inspect the live checkout, including uncommitted files. No shell, file writes or subagent delegation. An approved workflow revision outside the checkout uses a separate read-only worktree. |
+| Isolated worktree | Start at the pinned Git revision on a private ticket branch. Uncommitted checkout changes are excluded. |
+| In-place development | Explicitly allow writes and commits on the current local branch. Start with a clean checkout at the approved base. A branch change, revision mismatch or dirty checkout blocks launch. Cancelling does not undo changes. |
+
+Harness groups new main and worker sessions under the project's repository, even when their tools work in separate directories. After upgrading, the main agent starts a new project session. Historic session headers and logs remain under their original workspaces. Existing tickets keep their recorded environments.
+
+In a v2 workflow, set `environment` on an agent or task-graph step to `auto`, `read-only`, `isolated` or `in-place`. Generated tasks inherit the graph setting. An explicit dispatch selection overrides step defaults. Read roles remain read-only, including planners and reviewers. Select a read-only workflow for analysis. A code step cannot run with read-only access. Check the branch shown before approval. If an isolated predecessor has produced a commit absent from the checkout, continue in isolation or prepare the reviewed base manually.
 
 ## Smart workflows
 
@@ -243,7 +258,7 @@ GitHub descriptions support tables, task lists, code blocks, quotes and expandab
 2. Choose **Plan with an agent** for automatic decomposition in a read-only worker, or **Plan from template** to open the template tasks immediately. A real model is required for planning with an agent and for running tasks. Each issue can have one active run.
 3. Check the proposed task array, particularly the role, dependencies, acceptance criteria and write paths. Edit the array if needed and choose **Approve and run**. No implementation starts before this step. Issue edits and later changes to templates or skills apply to new runs. To change a running plan, cancel it and start another.
 4. Follow the node links to their executor sessions. **Execution snapshot** shows the original issue, template, skills, model defaults, prompt and policy revisions, approved tasks, attempts and commit IDs. Select earlier runs from the history menu.
-5. Inspect the final changes with the displayed `git diff` command. The workflow never pushes or merges into your checkout. Keep the local refs and worktrees until you have reviewed the results.
+5. Inspect the final changes with the displayed `git diff` command. The workflow never pushes or automatically merges isolated work. In-place steps commit directly on the selected branch. Keep the local refs and worktrees until you have reviewed the results.
 
 ### Template and stage contracts
 
@@ -264,9 +279,9 @@ Workers read `ticket/<id>/workflow` through `orchestrator_read`. The v1 JSON inp
 
 ### Scheduling and recovery
 
-Independent nodes may run in parallel up to the run, project and global limits. Overlapping write paths are serialized, including parent directories and case variants. Each attempt uses a separate ticket, session and Git worktree. New nodes start at the latest verified integration commit, which includes all completed dependencies and may include other completed work. A read-only role has restricted tools and must keep its original HEAD. Write roles must produce linear commits within their approved scope. The host checks the resulting path diff before integration. These controls do not provide an OS sandbox.
+Independent nodes may run in parallel up to the run, project and global limits. Overlapping write paths are serialized, including parent directories and case variants. Each attempt uses a separate ticket and session. In-place writes run serially within the workflow. New nodes start at the latest verified integration commit, which includes all completed dependencies and may include other completed work. A read-only role has restricted tools and must keep its original HEAD. Write roles must produce linear commits within their approved scope. The host checks the resulting path diff before integration. These controls do not provide an OS sandbox.
 
-Divergent task branches use a three-way merge in a temporary index. Integration uses Git objects and local refs under `refs/superagent/runs/`. A conflict, unexpected path, failed worker or requested review change blocks that node and its dependants. Other independent work may proceed. Check the error and the original ticket before choosing **Retry task**. A retry starts a new worktree from the latest integrated commit with the previous attempt recorded. It does not copy uncommitted edits. A review that needs new implementation work requires a revised plan or manual changes.
+Divergent task branches use a three-way merge in a temporary index. Integration uses Git objects and local refs under `refs/superagent/runs/`. A conflict, unexpected path, failed worker or requested review change blocks that node and its dependants. Other independent work may proceed. Check the error and the original ticket before choosing **Retry task**. An isolated retry starts a new worktree from the latest integrated commit with the previous attempt recorded. It does not copy uncommitted edits. A review that needs new implementation work requires a revised plan or manual changes.
 
 **Pause dispatch** holds new nodes. Already dispatched tickets can continue. **Cancel workflow** stops unfinished tickets and keeps history. After a restart the runtime reopens recorded tickets and pending deliveries. The database transaction that creates each ticket also records its attempt. Resume a paused run explicitly. Back up both the project state directory and the Git repository, including local refs.
 

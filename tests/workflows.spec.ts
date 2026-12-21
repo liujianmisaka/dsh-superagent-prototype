@@ -213,6 +213,43 @@ it('freezes project templates and role skills, gates dispatch and blocks rejecte
   await control('cancel')
 }, 60000)
 
+it('serializes independent in-place tasks and pins each launch to the latest approved commit', async () => {
+  await change({ ...start(), environment: 'in-place' })
+  await control('approve', { tasks: [code('a', 'a.txt'), code('b', 'b.txt')] })
+  expect(view().nodes.map(n => n.state)).toEqual(['running', 'queued'])
+  commit(root, 'a.txt')
+  await report('a', output)
+  expect(view().nodes[1]?.attempts[0]).toMatchObject({ base: git(root, 'rev-parse', 'HEAD'), environment: 'in-place' })
+  commit(root, 'b.txt')
+  await report('b', output)
+  expect(view().state).toBe('completed')
+}, 30000)
+
+it('requires approval for template-bound in-place work and rejects a read-only override of a code step', async () => {
+  const library = host.runtime.workflows!.library
+  const source = `apiVersion: 2
+kind: Workflow
+id: checkout
+roles: {developer: builtin:developer@1}
+steps:
+  - {id: implement, type: agent, role: developer, environment: in-place, output: code.v1, writes: [new.txt], acceptance: [Create]}
+`
+  const publish = (source: string) => library.process({ kind: 'publish', generation: library.generation(), scope: 'project', source })
+  await expect(publish(source.replace('in-place', 'read-only'))).rejects.toThrow(/Read-only/)
+  await publish(source)
+  const request = { kind: 'launch', issueRevision: 1, reference: 'project:checkout@1', generation: library.generation(), requestId: randomUUID() }
+  expect((await post({ ...request, environment: 'read-only' })).status).toBe(409)
+  await change(request)
+  expect(view().state).toBe('approval')
+  expect(view().nodes[0]!.attempts).toHaveLength(0)
+  await control('confirm')
+  expect(directory('implement')).toBe(root)
+  commit(root, 'new.txt')
+  await report('implement', output)
+  expect(view().state).toBe('completed')
+  expect(view().integrated).toBe(git(root, 'rev-parse', 'HEAD'))
+}, 30000)
+
 it('runs static design, an approved restricted runtime DAG and a static review and gate with the original v2 definition', async () => {
   const library = host.runtime.workflows!.library
   const source = `apiVersion: 2

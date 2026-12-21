@@ -5,6 +5,7 @@ import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { dirname } from 'node:path'
+import { sameDirectory } from '../infra/environment.ts'
 import { z } from 'zod'
 import { key, liveTicket, type Ticket } from '../core/index.ts'
 import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
@@ -24,6 +25,7 @@ import type { RegisterTool, Tool } from './tools/tool.ts'
 
 /** Host dependencies used by `Sessions`. */
 export interface SessionsHost {
+  readonly projectRoot?: string
   manager?(): Context['skillManager'] | undefined
   /** DSH Cordis context: sessions, agents, persistence, and their events. */
   readonly context: Context
@@ -51,6 +53,7 @@ interface SessionBinding { workflow?: WorkflowBinding; disposers: (() => void)[]
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'working-directory/access'(request: { agent: Agent; path: string | null; signal: AbortSignal }, next: () => Promise<string>): Promise<string>
     /** DSH's agent preset registry selected `agentPreset` for a Session. */
     'agent-preset/selected'(sessionId: string, agentPreset: string): void
   }
@@ -94,6 +97,13 @@ function noWait({ name, arguments: input }: { name: string; arguments: unknown }
  * Feeds session events into `RetryHealth` to report model budget waits on the `models` `HealthEntry`, and durably records which prompt revisions each session has worked under in `Store` (`KV.sessions.prompts`) to authorize prompt version reads.
  */
 export class Sessions {
+  private get directory() {
+    return this.ctx.get('workingDirectory') as {
+      get(session: Agent['session']): string
+      host(session: Agent['session']): unknown
+      set(agent: Agent, path: string, signal: AbortSignal): Promise<string>
+    }
+  }
   private readonly agentDelivery: AgentDelivery
   /** Decorated agents mapped to their registered disposers and skill scope until the agent is disposed or `Sessions.dispose()` runs. */
   private readonly bindings = new Map<Agent, SessionBinding>()
@@ -110,6 +120,15 @@ export class Sessions {
   /** Subscribes to host agent and session events so newly created sessions are decorated and model-budget retries are reflected in health. Call once at startup. */
   install(): void {
     const ctx = this.ctx
+    // Harness may recover a missing worktree to the original project. Never run a tool there.
+    if (this.host.projectRoot) ctx.on('working-directory/access', async ({ agent, path }, next) => {
+      if (this.host.closing() || !this.bindings.has(agent)) return next()
+      const expected = this.ticketOf(agent)?.execution?.directory
+      if (expected && path && !sameDirectory(path, expected)) throw new Error('Cannot move a managed ticket')
+      const actual = await next()
+      if (expected && !sameDirectory(actual, expected)) throw new Error('Ticket checkout unavailable')
+      return actual
+    })
     ctx.on('agent/disposed', ({ agent }) => {
       this.release(agent)
       this.retryHealth.clear(agent.id); this.updateModelHealth()
@@ -138,18 +157,23 @@ export class Sessions {
       if (status === 'idle' && !this.host.closing()) { this.retryHealth.clear(agent.id); this.updateModelHealth() }
     })
   }
-  /** Resolves or creates session `id` in workspace `cwd`, initializes its role model, decorates it with prompts/skills/tools, sets `danger-full-access` permissions, and renames it to `title`. */
+  /** Workspace membership follows the immutable project header. Tools follow the execution directory. */
   async ensure(id: string, cwd: string, title: string, role: 'orchestrator' | 'worker'): Promise<Agent> {
     const ctx = this.ctx
     let result = await ctx.sessionController.resolveAgent(id as SessionId)
     if ('error' in result && result.error.code === 'session/not-found') {
-      const workspace = await ctx.workspaceRegistry.create(cwd)
+      const workspace = await ctx.workspaceRegistry.create(this.host.projectRoot ?? cwd)
       // A Session keeps the preset it was created with, one of the bundle's own (cordis.patch.yml).
       await ctx.sessionController.create({ sessionId: id as SessionId, workspaceId: workspace.id,
         agentPreset: role === 'worker' ? WORKER_PRESET : ROUTER_PRESET })
       result = await ctx.sessionController.resolveAgent(id as SessionId)
     }
     if ('error' in result) throw result.error
+    if (this.host.projectRoot) {
+      const directory = this.directory
+      if (directory.host(result.agent.session) || !sameDirectory(directory.get(result.agent.session), cwd))
+        await directory.set(result.agent, cwd, this.host.lifetime)
+    }
     const settings = this.host.store.settings()
     const workflow = this.bindings.get(result.agent)?.workflow ?? this.workflowFor(this.ticketOf(result.agent))
     if (workflow?.locked?.length) {
@@ -159,7 +183,8 @@ export class Sessions {
     }
     await initializeRoleModel(ctx, result.agent, role === 'orchestrator' ? settings.eval.model : workflow ? workflow.model : settings.executor.model)
     await this.decorate(result.agent)
-    ctx.permissionPresets.set(result.agent.session, 'danger-full-access')
+    const readOnly = workflow?.role.access === 'read' || this.ticketOf(result.agent)?.execution?.mode === 'read-only'
+    ctx.permissionPresets.set(result.agent.session, readOnly ? 'read-only' : 'danger-full-access')
     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
     return result.agent
   }
@@ -265,7 +290,10 @@ export class Sessions {
       const version = this.promptFor(agent, context.signal !== undefined)
       const current = ticket && host.store.tickets.get(ticket.id)
       const composed = host.prompts.compose(version.config, master ? 'orchestrator' : 'worker', current ? host.environment(current) : undefined)
-      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}${binding.workflow ? '\n' + binding.workflow.instructions : ''}`
+      const execution = current?.execution
+      const environment = execution?.mode === 'read-only' ? '\nRead-only analysis of the live checkout. Do not edit or commit. Report findings via orchestrator_report.' :
+        execution?.mode === 'in-place' ? '\nIn-place development on the approved project branch. Do not switch branches, reset or push. Commit only your own changes.' : ''
+      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}${binding.workflow ? '\n' + binding.workflow.instructions : ''}${environment}`
     }, ...(master ? { complete: true } : {}) }))
     // A recreated skill scope (e.g. after the skills service restarts) starts empty, so reset `binding.skills` before rebinding.
     const skillScope = agent.ctx.inject(['skills'], scope => {
@@ -309,15 +337,19 @@ export class Sessions {
   private workOnly(agent: Agent, ticketId: string, workflow?: WorkflowBinding): (() => void)[] {
     const store = this.host.store
     const parent = scopeParentOf(agent)
-    const readOnly = workflow?.role.access === 'read'
+    const executionRoot = store.tickets.get(ticketId)?.execution
+    const readOnly = workflow?.role.access === 'read' || executionRoot?.mode === 'read-only'
     const tools = readOnly ? ['read', 'read_image', 'glob', 'grep', 'skill'] : WORK_TOOLS
     const allow = tools.filter(name => agent.ctx.tools.get(name, parent))
     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(execution => {
       if (managementTool(execution.name)) return 'Only the project main agent can manage workflows and query issues or the skill library'
       if (workflow && execution.name.startsWith('orchestrator_') && !['orchestrator_read', 'orchestrator_report'].includes(execution.name))
         return 'Workflow tickets only read stage resources and report results'
-      if (readOnly && ![...tools, 'orchestrator_read', 'orchestrator_report'].includes(execution.name))
-        return 'Read-only workflow role'
+      if (readOnly && ![...tools, 'orchestrator_read', 'orchestrator_report', 'orchestrator_ack', 'orchestrator_trigger_handback'].includes(execution.name))
+        return 'Read-only execution'
+      if (this.host.projectRoot && executionRoot && (this.directory.host(agent.session) ||
+          !sameDirectory(this.directory.get(agent.session), executionRoot.directory)))
+        return 'Unexpected execution directory. Resume the ticket from SuperAgent.'
       const current = store.tickets.get(ticketId)
       return !current || !liveTicket(current) ? 'Ticket ended; new work needs a new authorized ticket' : undefined
     })]

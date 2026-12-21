@@ -179,6 +179,7 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
         }
         if (!run) return { ...issue, runId: null, history }
         const nodes = run.nodes.map(n => ({ id: n.id, state: n.state, role: n.role, error: n.error,
+          environment: n.attempts.at(-1)?.environment ?? n.environment,
           dependsOn: n.dependsOn, ticket: n.attempts.at(-1)?.ticket, summary: n.attempts.at(-1)?.output?.summary }))
         return { ...issue, runId: run.id, state: run.state, paused: run.paused, approvalRequired: run.state === 'approval',
           checkpoint: run.checkpoint ?? null, completed: nodes.filter(n => n.state === 'done').length, total: nodes.length,

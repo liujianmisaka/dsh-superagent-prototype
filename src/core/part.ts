@@ -13,6 +13,8 @@ export interface EngineOptions {
   executor: Executor
   outbox: Outbox
   prepareTicket?: (ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>) => Ticket
+  /** A source may require a new evaluation instead of reviving an old execution environment. */
+  canResume?: (ticket: Ticket, trigger: Trigger, thread: Thread) => boolean
   now?: () => string
   emit?: (event: DomainEvent) => void
 }

@@ -12,6 +12,7 @@ import { useAction, usePanel } from './provider.tsx'
 import { ResourceEditor } from './resource-editor.tsx'
 import { StageBindings, StageEditor } from './stages.tsx'
 import { WorkflowForm } from './workflow-form.tsx'
+import { environmentName } from './workflows.tsx'
 import { fresh, json, label, readSource, serialize, type Space } from './workflow-draft.ts'
 
 const example = `apiVersion: 2
@@ -115,7 +116,7 @@ function Result({ report, zh }: { report: Report; zh: boolean }) {
               return <div key={id}>
                 <strong>{describe(id)}</strong> · {label(node.contract, zh)}
                 {role && <div>{label(role.id, zh)} · {role.access === 'write' ? zh ? '读写' : 'Write' : zh ? '只读' : 'Read only'}
-                  {node.writes.length > 0 && ' · ' + node.writes.join(', ')}</div>}
+                  {' · '}{environmentName(node.environment, zh)}{node.writes.length > 0 && ' · ' + node.writes.join(', ')}</div>}
                 {node.graph && <div>{zh ? '计划审批后执行，最多 ' : 'Plan approval required, task limit '}{node.graph.maxTasks}
                   {' · '}{node.graph.allowRoles.map(v => label(v, zh)).join(', ')} · {node.graph.writes.join(', ')}</div>}
               </div>

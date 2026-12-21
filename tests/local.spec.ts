@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { it, expect, afterEach, beforeEach } from 'vitest'
+import { it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { Config, machineOf } from '../src/deployment.ts'
 import { localBase, prepareLocalWorktree, readLocalPath } from '../src/infra/local-git.ts'
 import { startRuntime } from './fixtures/host.ts'
@@ -44,6 +44,66 @@ it('starts without remote accounts and checks out the exact revision in a separa
   expect(git(root, 'status', '--porcelain')).toContain('M one.txt')
   git(target.directory, 'switch', '-qc', 'foreign')
   await expect(prepare()).rejects.toThrow('does not belong')
+}, 30000)
+
+async function assigned(environment: string, title = 'Fix typo') {
+  const { api, runtime, route, candidates } = host
+  await api('POST', 'issues', { requestId: 'new', action: { kind: 'create', title, body: '' } })
+  expect((await api('POST', 'issues/1', { requestId: 'run', action: { kind: 'send', environment, revision: 1, text: '' } })).status).toBe(200)
+  await runtime.idle()
+  const result = await route({ kind: 'accept', trigger_id: candidates()[0], title, worktree_name: 'example', acknowledgement: 'On it' })
+  await runtime.idle()
+  return runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+}
+
+it('groups router and isolated worker by project while keeping tool cwd private', async () => {
+  const ticket = await assigned('isolated', '分析现状')
+  const worker = 'worker-' + ticket.id
+  expect(host.controller.create).toHaveBeenCalledWith(expect.objectContaining({ sessionId: host.runtime.masterId, workspaceId: root }))
+  expect(host.controller.create).toHaveBeenCalledWith(expect.objectContaining({ sessionId: worker, workspaceId: root }))
+  expect(host.directories.get(worker)).toBe(ticket.execution!.directory)
+  expect(host.directories.get(worker)).not.toBe(root)
+}, 30000)
+
+it('analyzes uncommitted files with read-only tools and no worktree or commit', async () => {
+  writeFileSync(join(root, 'one.txt'), 'in progress')
+  const ticket = await assigned('auto', '分析现状')
+  const worker = 'worker-' + ticket.id
+  expect(ticket.execution).toMatchObject({ mode: 'read-only', directory: root })
+  const agent = host.agents.get(worker)! as unknown as { session: object; ctx: { tools: { guard(fn: (e: { name: string }) => unknown): void } } }
+  const guard = vi.mocked(agent.ctx.tools.guard).mock.calls[0]![0]
+  for (const name of ['write', 'edit', 'bash', 'pwsh', 'subagent']) expect(guard({ name })).toMatch(/Read-only/)
+  expect(guard({ name: 'read' })).toBeUndefined()
+  expect(host.ctx.permissionPresets.set).toHaveBeenCalledWith(agent.session, 'read-only')
+  await host.runTool(worker, 'orchestrator_report', { state: 'ready', summary: 'No changes' })
+  expect(git(root, 'status', '--porcelain')).toContain('M one.txt')
+  expect(git(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1)
+}, 30000)
+
+it('pins in-place work to the checked-out branch and reports its commit', async () => {
+  const ticket = await assigned('in-place')
+  expect(ticket.execution).toMatchObject({ directory: root, mode: 'in-place', branch: git(root, 'branch', '--show-current') })
+  writeFileSync(join(root, 'one.txt'), 'updated')
+  const ready = () => host.runTool('worker-' + ticket.id, 'orchestrator_report', { state: 'ready', summary: 'Updated' })
+  await expect(ready()).rejects.toThrow(/Commit/)
+  git(root, 'commit', '-qam', 'update')
+  await ready()
+  expect((await host.api('GET', 'issues/1')).body.tickets).toMatchObject([{ deliveries: [{ head: git(root, 'rev-parse', 'HEAD') }] }])
+  await host.runtime.idle()
+  const previous = host.candidates().length
+  const next = { kind: 'send', text: 'Review result', revision: 1, environment: 'read-only' }
+  expect((await host.api('POST', 'issues/1', { requestId: 'review', action: next })).status).toBe(200)
+  await host.runtime.idle()
+  expect(host.candidates()).toHaveLength(previous + 1)
+  expect(host.runtime.store.tickets.get(ticket.id)?.ended).toBeDefined()
+}, 30000)
+
+it('blocks in-place development on dirty checkouts before creating the worker', async () => {
+  writeFileSync(join(root, 'mine.txt'), 'pending')
+  const ticket = await assigned('in-place')
+  expect(host.agents.has('worker-' + ticket.id)).toBe(false)
+  expect(ticket.assignments.at(-1)?.report?.summary).toContain('clean checkout')
+  expect(git(root, 'status', '--porcelain')).toContain('mine.txt')
 }, 30000)
 
 it('records drafts, dispatches once, sends acknowledgements and returns local commits through the panel', async () => {

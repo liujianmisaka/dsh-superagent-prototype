@@ -8,6 +8,8 @@ import { key, latestAssignment, type Engine, type OutboundMessage, type Ticket }
 import { ticketStage } from '../core/stage.ts'
 import type { Commands } from '../infra/commands.ts'
 import { localBase } from '../infra/local-git.ts'
+import { executionMode } from '../workflow.ts'
+import { directMode } from '../execution-mode.ts'
 import { sameDirectory } from '../infra/environment.ts'
 import { KV } from '../kv.ts'
 import { allowedSender } from '../policy.ts'
@@ -22,7 +24,7 @@ const action = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('edit'), revision, ...fields }),
   z.object({ kind: z.enum(['close', 'reopen']), revision }),
   z.object({ kind: z.literal('comment'), text: z.string().trim().min(1).max(24000) }),
-  z.object({ kind: z.literal('send'), revision, text: z.string().trim().max(24000) }),
+  z.object({ kind: z.literal('send'), revision, text: z.string().trim().max(24000), environment: executionMode.optional() }),
 ])
 const request = z.object({ requestId: z.string().min(1).max(100), action })
 export type IssueRequest = z.infer<typeof request>
@@ -164,8 +166,9 @@ export class LocalIssues {
       const deliveries = this.store.db.prepare('SELECT head, summary FROM local_delivery WHERE ticket=? ORDER BY rowid DESC')
         .all(ticketId) as unknown as { head: string; summary: string }[]
       return [{ id: ticketId, title: ticket.title, status: ticket.ended?.outcome ?? latestAssignment(ticket)?.report?.state ?? ticketStage(ticket).stage,
-        summary: latestAssignment(ticket)?.report?.summary, branch: execution && 'agent/' + execution.name, directory: execution?.directory,
-        base: typeof base === 'string' ? base : undefined, deliveries }]
+        summary: latestAssignment(ticket)?.report?.summary, environment: execution?.mode ?? 'isolated',
+        branch: execution && (execution.mode === 'read-only' ? undefined : execution.branch ?? 'agent/' + execution.name), directory: execution?.directory,
+        base: execution?.mode !== 'read-only' && typeof base === 'string' ? base : undefined, deliveries }]
     })
     const messages = this.messages(id, offset, 51)
     return { ...this.sync(id), issue, tickets, dispatch: this.dispatchState(id), thread: github && !thread ? 'github' : 'local', messages: messages.slice(0, 50).reverse(), more: messages.length > 50, pending: !!(thread?.evaluating || thread?.pending.length || github?.evaluating || github?.pending.length) }
@@ -205,6 +208,9 @@ export class LocalIssues {
       await this.remote.refresh(id, true)
     }
     const base = action.kind === 'send' ? await localBase(this.commands) : undefined
+    const branch = action.kind === 'send' && action.environment === 'in-place'
+      ? (await this.commands.git(['branch', '--show-current'], this.commands.checkout)).trim() : undefined
+    if (branch === '') throw new IssueConflict('原地开发需要切换到本地分支 / In-place work requires a local branch')
     return this.store.atomic(() => {
       const replay = prior()
       if (replay) return replay
@@ -221,6 +227,8 @@ export class LocalIssues {
           if (send) {
             this.assertFree(issue.id)
             const state = this.dispatchState(issue.id)
+            if (state === 'direct' && action.environment && action.environment !== 'auto')
+              throw new IssueConflict('已有工单不能切换执行环境 / Cannot change environment on a follow-up')
             if (state === 'workflow' || state === 'pending')
               throw new IssueConflict('This issue already has a pending request or active workflow')
             if (state === 'direct') {
@@ -233,10 +241,11 @@ export class LocalIssues {
           const triggerId = send ? key('local', message) : null
           const text = action.text || [issue.external ? issue.external.key + ' ' + issue.title : issue.title, issue.body].filter(Boolean).join('\n\n')
           db.prepare('INSERT INTO local_message VALUES(?,?,?,?,?,?,?)').run(message, issue.id, actor.id, text, now, action.kind, triggerId)
-          if (triggerId) {
+          if (triggerId && send) {
             const number = String(issue.id)
             const result = this.host.engine.receive({ id: triggerId, source: 'local', threads: [{ source: 'local', id: number }],
-              actor, human: true, addressed: 'direct', at: now, text, meta: { message, number, localBase: base },
+              actor, human: true, addressed: 'direct', at: now, text, meta: { message, number, localBase: base,
+                environment: directMode(action.environment, issue, action.text), ...(branch ? { branch } : {}) },
               channel: { source: 'local', thread: 'local:' + number, address: { number } } })
             if (result !== 'stored') throw new IssueConflict('Issue could not be dispatched')
             this.store.afterCommit(() => this.host.requestPass())

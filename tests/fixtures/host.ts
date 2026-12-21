@@ -176,9 +176,11 @@ export async function startRuntime(seed?: (store: Store) => void, localRepositor
   const deliveries = vi.fn<(request: Delivery) => void>()
   let http!: HttpHandler
   const resolveDefault = async (id: string) => agents.has(id) ? { agent: agents.get(id) } : { error: { code: 'session/not-found' } }
+  const directories = new Map<string, string>()
   const controller = {
-    create: vi.fn(async ({ sessionId }: { sessionId: string }) => {
+    create: vi.fn(async ({ sessionId, workspaceId }: { sessionId: string; workspaceId?: string }) => {
       if (agents.has(sessionId)) return
+      if (workspaceId) directories.set(sessionId, workspaceId)
       const agentCtx = new Context()
       const sessionTools = new Map<string, RegisteredTool>()
       tools.set(sessionId, sessionTools)
@@ -248,7 +250,11 @@ export async function startRuntime(seed?: (store: Store) => void, localRepositor
   const subagents = subagentRuntime(agents)
   const sessionQuery = { observeSession: vi.fn(async () => ({ data: { readEvents: async () => [] }, [Symbol.dispose]() {} })) }
   const services = { agents, sessionQuery, llm: { resolveCallConfig: vi.fn(async (value: unknown) => value) }, sessionController: controller,
-    sessionPersistence: persistence, workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }) }, permissionPresets: { set: () => {} }, subprocess, webServer,
+    sessionPersistence: persistence, workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }) }, permissionPresets: { set: vi.fn() }, subprocess, webServer,
+    workingDirectory: {
+      get: (session: { id: string }) => directories.get(session.id), host: () => undefined,
+      set: async (agent: { id: string }, path: string) => { directories.set(agent.id, path); return path },
+    },
     jobs: jobs.service, subagents: subagents.service }
   const ctx = new Context()
   for (const [name, service] of Object.entries(services)) ctx.reflect.provide(name, service)
@@ -306,7 +312,7 @@ export async function startRuntime(seed?: (store: Store) => void, localRepositor
   const step = (sessionId: string) => { steps.get(sessionId)!() }
   /** A step of the worker claims what waits for it, and is cut off before the Session took it. */
   const claim = (sessionId: string) => { claims.get(sessionId)!() }
-  return { runtime, projects, ctx, directory, agents, tools, deliveries, relays, candidates, runTool, route, acceptedTicket, api, sessionQuery, controller, subprocess, hooks, resolveDefault, stop,
+  return { runtime, projects, ctx, directory, directories, agents, tools, deliveries, relays, candidates, runTool, route, acceptedTicket, api, sessionQuery, controller, subprocess, hooks, resolveDefault, stop,
     jobs, subagents, step, claim }
 }
 export type Host = Awaited<ReturnType<typeof startRuntime>>

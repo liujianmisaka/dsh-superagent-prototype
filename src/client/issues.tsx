@@ -10,7 +10,7 @@ import type { Issue, IssueRequest } from '../app/issues.ts'
 import { ApiError, randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
-import { DispatchPanel } from './workflows.tsx'
+import { DispatchPanel, environmentName } from './workflows.tsx'
 import { MarkdownLite } from './widgets.tsx'
 import { RepositoryMarkdown } from './github-markdown.tsx'
 
@@ -348,7 +348,7 @@ function Detail({ id, repository, changed, template, jira, gitlab }: { gitlab?: 
     {tickets.map(ticket => <section key={ticket.id} className="dt-section">
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>
-      <div className="dt-mono">{ticket.branch} · {ticket.directory}</div>
+      <div className="dt-mono">{[environmentName(ticket.environment ?? 'isolated', t('lang') === 'zh'), ticket.branch, ticket.directory].filter(Boolean).join(' · ')}</div>
       {ticket.summary && <MarkdownLite text={ticket.summary} />}
       {ticket.deliveries.map((item, i) => <details key={item.head + i}><summary className="dt-mono">{item.head}</summary>
         {ticket.base && <div className="dt-mono">git diff {ticket.base} {item.head}</div>}<MarkdownLite text={item.summary} />

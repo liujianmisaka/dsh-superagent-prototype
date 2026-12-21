@@ -364,6 +364,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/workflows.ts` | Main-agent Issue queries, workflow design, launch requests, run inspection and scoped skill reads |
 | `src/app/tools/main.ts` | The main Session's tools |
 | `src/app/tools/executor.ts` | An Executor Session's tools |
+| `src/execution-mode.ts` | Shared rules for direct execution, workflow snapshots and panel previews |
 | `src/workflow-resolution.ts` | Shared reference lookup, dependency and inheritance resolution for the panel and compiler |
 | `src/workflow-template.ts` | Workflow v2 resources, module compilation, contracts and simulation |
 | `src/workflow.ts` | Workflow v1 contracts, graph validation and path scope rules |

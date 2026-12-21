@@ -91,9 +91,17 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         if (host.localDelivery && args.state === 'ready') {
           const execution = current.execution!
           const git = async (...args: string[]) => (await host.resources.commands.withSignal(signal).git(args, execution.directory)).trim()
-          if (await git('symbolic-ref', '--short', 'HEAD') !== 'agent/' + execution.name) throw new Error('Restore the ticket branch before reporting ready')
-          if (await git('status', '--porcelain')) throw new Error('Commit the ticket changes before reporting ready')
+          if (execution.mode !== 'read-only') {
+            const expected = execution.mode === 'in-place' ? execution.branch : 'agent/' + execution.name
+            if (!expected || await git('branch', '--show-current') !== expected) throw new Error('Restore the ticket branch before reporting ready')
+            if (await git('status', '--porcelain')) throw new Error('Commit the ticket changes before reporting ready')
+          }
           head = await git('rev-parse', 'HEAD')
+          if (execution.mode === 'in-place') {
+            const base = host.resources.store.triggers.get(current.origin.triggerId)?.meta.localBase
+            if (typeof base !== 'string') throw new Error('Missing approved base')
+            await git('merge-base', '--is-ancestor', base, head)
+          }
         }
         const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
         // Claim the PR, record the report, and queue the relay atomically so a rejected PR claim or invalid report leaves no partial state, and ordinary ticket reports always reach the main Session.

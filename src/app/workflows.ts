@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { key, latestAssignment, type Engine, type Ticket } from '../core/index.ts'
 import { ticketStage } from '../core/stage.ts'
 import { KV } from '../kv.ts'
+import { stageMode } from '../execution-mode.ts'
 import { policyVersion, type RoleModel } from '../policy.ts'
-import { defaultTemplate, overlaps, planSchema, workflowAction,
-  type Role, type Task, type Template, type WorkflowAction } from '../workflow.ts'
-import { expandGraph, proposal, stageExample, stageResult, type Compiled, type StageNode, type StageResult, type ResolvedRole } from '../workflow-template.ts'
+import { defaultTemplate, planSchema, workflowAction,
+  type Role, type Task, type Template, type WorkflowAction, type ExecutionMode } from '../workflow.ts'
+import { expandGraph, proposal, stageConflict, stageExample, stageResult, type Compiled, type StageNode, type StageResult, type ResolvedRole } from '../workflow-template.ts'
 import { mergeSkills, TemplateError, type TemplateLibrary } from './template-library.ts'
 import type { Commands } from '../infra/commands.ts'
 import { integrateWorkflow, localBase } from '../infra/local-git.ts'
@@ -17,6 +18,7 @@ import type { Store } from './store.ts'
 export interface SavedTemplate { revision: number; template: Template }
 type Skills = ReturnType<Prompts['stages']['resolve']>
 interface Attempt {
+  environment?: ExecutionMode
   ticket: string; base: string; started: string; error?: string; head?: string; output?: StageResult; integrated?: string
 }
 type Node = StageNode & {
@@ -24,6 +26,7 @@ type Node = StageNode & {
   attempts: Attempt[]; error?: string; confirmed?: string; proposed?: Task[]
 }
 interface Run {
+  environment?: ExecutionMode; branch?: string; checkoutBase?: string
   definition?: Compiled; checkpoint?: string
   template: Template; revision: number
   id: string; request: string; requestFingerprint?: string; issue: Issue; instruction?: string; created: string; updated: string; templateRevision: number
@@ -168,6 +171,11 @@ export class Workflows {
     if (this.issues.remote && !['save', 'cancel', 'pause'].includes(action.kind)) await this.issues.remote.refresh(id, true)
     const definition = action.kind === 'launch' ? await this.library.prepare(action.reference, action.generation) : undefined
     const base = launching ? await localBase(this.commands) : undefined
+    const onBranch = launching && (action.environment === 'in-place' ||
+      ((!action.environment || action.environment === 'auto') && definition?.nodes.some(n => n.environment === 'in-place')))
+    const branch = onBranch ? (await this.commands.git(['branch', '--show-current'], this.commands.checkout)).trim() : undefined
+    if (branch === '') throw new IssueConflict('原地开发需要本地分支 / In-place development requires a local branch')
+    const checkoutBase = launching ? (await this.commands.git(['rev-parse', 'HEAD'], this.commands.checkout)).trim() : undefined
     this.store.atomic(() => {
       const issue = this.issues.issue(id)
       const templates = this.templates()
@@ -186,7 +194,9 @@ export class Workflows {
         this.available(issue)
         this.issues.assertFree(id)
         if (this.issues.dispatchState(id) !== 'idle') throw new IssueConflict('This issue already has pending or running work')
-        this.start(issue, saved, action, base!, definition)
+        if (action.environment === 'read-only' && definition?.nodes.some(n => n.writes.length))
+          throw new IssueConflict('只读分析不能运行写入步骤 / Read-only runs cannot include code steps')
+        this.start(issue, saved, action, base!, checkoutBase!, branch, definition)
       } else {
         const run = this.run(action.runId)
         if (run.issue.id !== id || !active(run) || run.revision !== action.revision) throw new IssueConflict('Workflow changed. Reload before editing.')
@@ -215,7 +225,8 @@ export class Workflows {
   private available(issue: Issue) {
     if (!this.issues.canDispatch(issue)) throw new IssueConflict('Open the issue and enable dispatch first')
   }
-  private start(issue: Issue, saved: SavedTemplate, action: Extract<WorkflowAction, { kind: 'start' | 'launch' }>, base: string, definition?: Compiled) {
+  private start(issue: Issue, saved: SavedTemplate, action: Extract<WorkflowAction, { kind: 'start' | 'launch' }>, base: string,
+    checkoutBase: string, branch?: string, definition?: Compiled) {
     const auto = action.kind === 'start' && action.auto
     const prompt = this.prompts.current()
     const stages = this.prompts.stages.current()
@@ -225,6 +236,7 @@ export class Workflows {
       .filter(skill => template.roles.some(role => role.skills.includes(skill.stage))
         || definition?.nodes.some(node => node.moduleSkills?.includes(skill.stage)))
     this.save({ definition, id: randomUUID(), request: action.requestId, requestFingerprint: key(JSON.stringify(action)),
+      environment: action.environment ?? 'auto', checkoutBase, branch,
       issue, ...(action.instruction ? { instruction: action.instruction } : {}), created: now(), updated: now(),
       revision: 0, templateRevision: saved.revision, template, state: auto ? 'planning' : 'approval', paused: false,
       promptRevision: prompt.revision, stageRevision: stages.revision, policy: policyVersion(settings), skills, model: settings.executor.model,
@@ -247,6 +259,8 @@ export class Workflows {
       run.state = 'cancelled'
       run.paused = false
     } else if (run.state === 'approval' && !run.paused && (action.kind === 'confirm' || action.kind === 'approve')) {
+      if (action.kind === 'approve' && run.environment === 'read-only' && action.tasks.some(t => t.writes.length))
+        throw new IssueConflict('只读分析不能批准写入任务 / Cannot approve writes in a read-only run')
       const gate = run.nodes.find(n => n.id === run.checkpoint)
       if (action.kind === 'confirm') {
         if (!run.definition || gate && gate.contract !== 'approval') throw new IssueConflict('Task approval required')
@@ -305,19 +319,22 @@ export class Workflows {
   }
 
   private dispatch(run: Run, node: Node) {
+    const environment = stageMode(run, node)
+    if (node.contract === 'code.v1' && environment === 'read-only') throw new IssueConflict('Read-only stage cannot write')
     const attempt = node.attempts.length + 1
     const thread = 'workflow-' + run.id + '-' + node.id + '-' + attempt
     const id = key('local', thread)
     const at = now()
     const text = 'Workflow ' + (run.issue.external?.key ?? '#' + run.issue.id) + ' / ' + node.id + ': ' + node.title + '\nUse your role, stage input and output contract in the workflow instructions.'
     if (this.engine.receive({ id, source: 'local', actor: { source: 'local', id: 'operator' }, addressed: 'direct', human: true,
-      at, text, threads: [{ source: 'local', id: thread }], meta: { message: thread, number: String(run.issue.id), localBase: run.integrated } }) !== 'stored')
+      at, text, threads: [{ source: 'local', id: thread }], meta: { message: thread, number: String(run.issue.id),
+        localBase: run.integrated, workflow: true, environment, branch: run.branch } }) !== 'stored')
       throw new IssueConflict('Workflow dispatch refused')
     const decision = this.engine.decide(id, { kind: 'accept', title: node.title, scope: node.title,
       name: 'workflow-task', reason: { code: 'explicitRouted' } })
     if (decision.kind !== 'accept' || !decision.ticketId) throw new IssueConflict('Workflow ticket refused by policy')
     this.store.set(KV.workflows.binding(decision.ticketId), binding(run, node, decision.ticketId))
-    node.attempts.push({ ticket: decision.ticketId, base: run.integrated, started: at })
+    node.attempts.push({ ticket: decision.ticketId, base: run.integrated, started: at, environment })
     node.state = 'running'
   }
   /** Check remote membership again before each batch, including after a restart or an agent handoff. */
@@ -327,7 +344,7 @@ export class Workflows {
     const busy = run.nodes.filter(n => n.state === 'running' || n.state === 'delivered')
     if (busy.length >= run.template.parallelism || !run.nodes.some(n => n.state === 'queued' &&
       n.dependsOn.every(dep => run.nodes.some(other => other.id === dep && other.state === 'done')) &&
-      !busy.some(other => overlaps(n.writes, other.writes)))) return true
+      !busy.some(other => stageConflict(n, other, run.environment)))) return true
     let verified = false
     try {
       await this.issues.remote!.refresh(run.issue.id, true)
@@ -364,7 +381,7 @@ export class Workflows {
         for (const node of run.nodes) {
           if (busy.length >= run.template.parallelism) break
           if (node.state !== 'queued' || !node.dependsOn.every(dep => run.nodes.some(n => n.id === dep && n.state === 'done'))
-            || busy.some(other => overlaps(node.writes, other.writes))) continue
+            || busy.some(other => stageConflict(node, other, run.environment))) continue
           // A plan or human checkpoint owns the approval slot exclusively until confirmed.
           if (node.contract === 'approval') {
             if (busy.length) continue

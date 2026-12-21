@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { parseAllDocuments } from 'yaml'
 import { STAGES } from './stages.ts'
 import { RoleModelSchema } from './policy.ts'
-import { defaultTemplate, examples, covers, overlaps, parseOutput, planSchema, writePath,
+import { defaultTemplate, examples, covers, overlaps, parseOutput, planSchema, writePath, executionMode,
   type Role, type Task, type Output } from './workflow.ts'
 import type { LockedSkill } from '../packages/dsh-skill-manager/src/types.ts'
 
@@ -31,10 +31,10 @@ const common = { id, title: name.optional(), dependsOn: z.array(id).max(64).defa
 const input = z.record(id, z.strictObject({ from: z.string().regex(/^(?:\$input\.)?[a-z][a-z0-9-]{0,39}$/), contract: output })).default({})
 const writes = z.array(writePath).max(24)
 const step = z.discriminatedUnion('type', [
-  z.strictObject({ ...common, type: z.literal('agent'), role: id, input, output, writes: writes.default([]), acceptance: z.array(text).min(1).max(8) }),
+  z.strictObject({ ...common, type: z.literal('agent'), environment: executionMode.optional(), role: id, input, output, writes: writes.default([]), acceptance: z.array(text).min(1).max(8) }),
   z.strictObject({ ...common, type: z.literal('approval') }),
   z.strictObject({ ...common, type: z.literal('module'), uses: ref, input }),
-  z.strictObject({ ...common, type: z.literal('task-graph'), role: id, input, allowRoles: z.array(id).min(1).max(16),
+  z.strictObject({ ...common, type: z.literal('task-graph'), environment: executionMode.optional(), role: id, input, allowRoles: z.array(id).min(1).max(16),
     writes, maxTasks: z.number().int().min(1).max(16).default(8), instructions: text }),
 ])
 const steps = z.array(step).min(1).max(64)
@@ -58,6 +58,7 @@ export interface ResourceVersion { scope: Scope; revision: number; resource: Res
 export type ResolvedRole = Role & { collections: string[]; managed: z.infer<typeof role>['managed']; locked?: LockedSkill[] }
 export type Graph = Extract<Step, { type: 'task-graph' }>
 export type StageNode = Omit<Task, 'contract'> & {
+  environment?: z.infer<typeof executionMode>
   contract: Task['contract'] | 'plan.v1' | 'approval'
   moduleSkills?: Role['skills']
   moduleCollections?: string[]; moduleLocked?: LockedSkill[]
@@ -175,10 +176,13 @@ export function compile(resources: ResourceVersion[], reference: string): Compil
         const role = bind(s.role)
         if ((role.access === 'write') !== (node.contract === 'code.v1') || (role.access === 'write') !== !!s.writes.length)
           throw new Error('Incompatible role, write paths or contract: ' + id)
+        if (role.access === 'write' && s.environment === 'read-only') throw new Error('Read-only environment cannot run a code step: ' + id)
+        if (s.environment) node.environment = s.environment
         Object.assign(node, { role: s.role, writes: s.writes, acceptance: s.acceptance })
       } else if (s.type === 'task-graph') {
         if (bind(s.role).access !== 'read' || unique(s.allowRoles).length !== s.allowRoles.length) throw new Error('Invalid planner or duplicate allowed role')
         for (const alias of s.allowRoles) if (bind(alias).access === 'write' && !s.writes.length) throw new Error('Missing graph write scope')
+        if (s.environment) node.environment = s.environment
         Object.assign(node, { role: s.role, contract: 'plan.v1', graph: s, acceptance: [s.instructions] })
       }
       if (moduleSkills.length && s.type !== 'approval') node.moduleSkills = moduleSkills
@@ -201,6 +205,7 @@ export function proposal(roles: Role[], graph: Graph, raw: unknown) {
   const { tasks } = planSchema({ roles }).parse(raw)
   if (tasks.length > graph.maxTasks) throw new Error('Graph task limit exceeded')
   for (const node of tasks) {
+    if (graph.environment === 'read-only' && node.writes.length) throw new Error('Read-only graph cannot approve a code task')
     if (node.id.includes('--') || !graph.allowRoles.includes(node.role)) throw new Error('Disallowed task ID or role: ' + node.id)
     if (node.writes.some(file => !graph.writes.some(scope => covers(scope, file)))) throw new Error('Outside graph write scope: ' + node.id)
   }
@@ -208,7 +213,7 @@ export function proposal(roles: Role[], graph: Graph, raw: unknown) {
 }
 export function expandGraph(nodes: StageNode[], planner: StageNode, tasks: Task[]): StageNode[] {
   const prefix = planner.id + '--'
-  const children = tasks.map(t => ({ ...t, id: prefix + t.id, input: planner.input, moduleSkills: planner.moduleSkills,
+  const children = tasks.map(t => ({ ...t, environment: planner.environment, id: prefix + t.id, input: planner.input, moduleSkills: planner.moduleSkills,
     moduleCollections: planner.moduleCollections, moduleLocked: planner.moduleLocked,
     dependsOn: unique([...planner.dependsOn, planner.id, ...t.dependsOn.map(id => prefix + id)]) }))
   if (children.some(child => nodes.some(n => n.id === child.id))) throw new Error('Duplicate graph expansion')
@@ -216,6 +221,13 @@ export function expandGraph(nodes: StageNode[], planner: StageNode, tasks: Task[
     node.dependsOn = unique(node.dependsOn.flatMap(dep => dep === planner.id ? children.map(child => child.id) : [dep]))
   }
   return children
+}
+
+/** A checkout writer owns the entire project until its commit has been integrated. */
+export function stageConflict(a: StageNode, b: StageNode, override: StageNode['environment'] = 'auto') {
+  const inPlace = (node: StageNode) => node.contract === 'code.v1' &&
+    (override === 'auto' ? node.environment : override) === 'in-place'
+  return inPlace(a) || inPlace(b) || overlaps(a.writes, b.writes)
 }
 
 /** Deterministic idealized batches, with the same dependency and path constraints as dispatch. */
@@ -241,7 +253,7 @@ export function simulate(plan: Compiled, samples: Record<string, unknown> = {}) 
     for (const node of nodes) {
       if (done.has(node.id) || !node.dependsOn.every(id => done.has(id))) continue
       if (batch.length && (node.contract === 'approval' || node.graph && batch.some(n => n.graph))) continue
-      if (!batch.some(other => overlaps(node.writes, other.writes))) batch.push(node)
+      if (!batch.some(other => stageConflict(node, other))) batch.push(node)
       if (batch.length >= plan.parallelism || node.contract === 'approval') break
     }
     if (!batch.length) throw new Error('Unreachable tasks')

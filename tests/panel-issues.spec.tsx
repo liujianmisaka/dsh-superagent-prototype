@@ -164,6 +164,7 @@ it('edits project workflow templates and requests planning only on explicit acti
   await click(zh.save)
   const instruction = () => field<HTMLTextAreaElement>(zh['dispatch.instruction'])
   await type(instruction(), 'Do not modify the schema')
+  await type(field<HTMLSelectElement>('执行环境'), 'isolated')
   await click(zh['dispatch.workflow'])
   expect(instruction().value).toBe('Do not modify the schema')
   expect(text()).not.toContain(zh['issues.send'])
@@ -175,7 +176,7 @@ it('edits project workflow templates and requests planning only on explicit acti
   await click(zh.save)
   await click(zh['workflow.auto'])
   expect(server.requests.filter(r => r.path === 'issues/1/workflow' && r.body).map(r => r.body)).toMatchObject([
-    { kind: 'save', template: { id: 'feature' } }, { kind: 'start', auto: true, issueRevision: 1, instruction: 'Do not modify the schema' },
+    { kind: 'save', template: { id: 'feature' } }, { kind: 'start', auto: true, issueRevision: 1, environment: 'isolated', instruction: 'Do not modify the schema' },
   ])
 })
 it('saves a draft separately from commenting and dispatching', async () => {
@@ -191,8 +192,14 @@ it('saves a draft separately from commenting and dispatching', async () => {
   expect(changes()).toHaveLength(0)
   await type(field<HTMLTextAreaElement>(zh['dispatch.instruction']), 'Note')
   await click(zh['issues.comment'])
+  expect(field<HTMLSelectElement>('执行环境').value).toBe('auto')
+  expect(text()).toContain('本次将使用 · 隔离开发')
+  await type(field<HTMLTextAreaElement>(zh['dispatch.instruction']), '只评估，不要实现')
+  expect(text()).toContain('本次将使用 · 只读分析')
+  await type(field<HTMLTextAreaElement>(zh['dispatch.instruction']), '')
+  await type(field<HTMLSelectElement>('执行环境'), 'read-only')
   await click(zh['issues.assign'])
-  expect(changes().map(r => r.body)).toMatchObject([{ action: { kind: 'comment', text: 'Note' } }, { action: { kind: 'send', text: '', revision: 1 } }])
+  expect(changes().map(r => r.body)).toMatchObject([{ action: { kind: 'comment', text: 'Note' } }, { action: { kind: 'send', environment: 'read-only', text: '', revision: 1 } }])
 })
 
 it('renders GitHub tables, tasks, code and expandable content safely alongside a single dispatch panel', async () => {
@@ -279,6 +286,7 @@ it('isolates step skills, saves a draft and requires a separate publish confirma
   await mount()
   await click(document.querySelectorAll<HTMLElement>('.dt-step-list button')[2]!)
   await click('定制这一步')
+  await type(field<HTMLSelectElement>('执行环境'), 'isolated')
   await click('定制技能与指令')
   await click(document.querySelector<HTMLElement>('.dt-step-detail .dt-card input[type="checkbox"]')!)
   await click('保存草稿')
@@ -296,6 +304,7 @@ it('isolates step skills, saves a draft and requires a separate publish confirma
   await click('确认发布')
   expect(text()).toContain('已发布 project:my-standard-feature@1')
   const source = String(publication()?.source)
+  expect(source).toContain('environment: isolated')
   expect(source).toContain('project:my-standard-feature-review-role@1')
   expect(parseResources(source)).toMatchObject([
     { kind: 'Workflow', roles: { 'my-standard-feature-review-role': 'project:my-standard-feature-review-role@1' } },

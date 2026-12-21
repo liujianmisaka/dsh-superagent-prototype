@@ -114,8 +114,17 @@ export class Runtime extends Service implements SourceHost {
       const feishu = () => setup.configured() && !!setup.deployment.feishu
       let skillManager: Context['skillManager'] | undefined
       const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu, !!machine.localRepository, !!project?.github, project?.gitlab ? 'GitLab' : project?.jira ? 'Jira' : undefined)
-      const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
-      store.set(KV.runtime.masterId, masterId)
+      // Historical headers are immutable. Keep the original namespace for event deduplication
+      // and start the project-bound router under a stable, distinct session ID.
+      const previous = store.get(KV.runtime.masterId)
+      const savedNamespace = store.get(KV.runtime.sourceNamespace)
+      const namespace = savedNamespace ?? previous ?? `orchestrator-${key(machine.stateDir)}`
+      const masterId = this.masterId = machine.localRepository && previous && !savedNamespace
+        ? `orchestrator-${key(namespace, 'project')}` : previous ?? namespace
+      store.atomic(() => {
+        if (machine.localRepository) store.set(KV.runtime.sourceNamespace, namespace)
+        store.set(KV.runtime.masterId, masterId)
+      })
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime,
         project?.github ? (args, signal) => project.manager.accounts.run(project.github!, args, signal) : undefined)
       const board = this.board
@@ -132,7 +141,7 @@ export class Runtime extends Service implements SourceHost {
       const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, context: ctx,
         promptVersion: id => this.sessions.promptVersion(id), mayRead: (id, revision) => this.sessions.mayRead(id, revision),
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
-      const sessions = this.sessions = new Sessions({ context: ctx, manager: () => skillManager, store, prompts, effects, health: board.claim('models'), masterId,
+      const sessions = this.sessions = new Sessions({ context: ctx, projectRoot: machine.localRepository, manager: () => skillManager, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
         closing: () => this.closing(), environment,
         tools: (agent, ticket) => {
@@ -154,6 +163,12 @@ export class Runtime extends Service implements SourceHost {
       const { assessor, executor } = this
       const policy = () => settingsPolicy(store.settings(), sources)
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
+        canResume: (ticket, trigger, thread) => {
+          const mode = ticket.execution?.mode ?? 'isolated'
+          if (mode === 'in-place') return false
+          if (trigger.source !== 'local') return true
+          return mode === trigger.meta.environment && ticket.id === thread.subscriptions.findLast(id => !thread.context?.includes(id))
+        },
         outbox, prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
           // Notify the main Session only about domain events it did not initiate itself.
           const notice = this.quiet ? undefined : eventNotice(event, id => store.tickets.get(id))
@@ -180,7 +195,7 @@ export class Runtime extends Service implements SourceHost {
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
         receive: trigger => {
           if (this.sourceChangePending) throw new Error('Restart to apply the changed project source')
-          return passes.receive(project && trigger.source === 'github' ? { ...trigger, id: key(masterId, trigger.id) } : trigger)
+          return passes.receive(project && trigger.source === 'github' ? { ...trigger, id: key(namespace, trigger.id) } : trigger)
         } }
       this.toolHost = { ...machine.localRepository ? {
         localDelivery: (ticket: Ticket, head: string, summary: string) => {
@@ -194,7 +209,7 @@ export class Runtime extends Service implements SourceHost {
       if (machine.localRepository) {
         if (project?.github) this.disposers.push(sources.register(projectGithubKind))
         this.issues = new LocalIssues(store, commands, {
-          scope: project ? masterId : undefined, engine,
+          scope: project ? namespace : undefined, engine,
           gitlab: project?.gitlab && {
             binding: project.gitlab, accounts: project.manager.gitlab, scheduler: project.manager.issueSync,
             busy: externalId => project.manager.externalBusy(project.id, 'gitlab', project.gitlab!.site, externalId),
@@ -292,7 +307,7 @@ export class Runtime extends Service implements SourceHost {
     }
     this.sessions.install()
     this.executor.install()
-    await this.sessions.ensure(this.masterId, this.machine.stateDir, this.project ? this.project.name + ' · dsh-superagent orchestrator' : 'dsh-superagent orchestrator', 'orchestrator')
+    await this.sessions.ensure(this.masterId, this.machine.localRepository ?? this.machine.stateDir, this.project ? this.project.name + ' · dsh-superagent orchestrator' : 'dsh-superagent orchestrator', 'orchestrator')
     for (const id of this.settings.syncable()) await this.settings.sync(id).catch(() => { /* sync() records its failure in health. */ })
     // If stop() was called while awaiting setup, session creation, or policy sync, do not start background loops.
     if (this.closing()) return

@@ -23,7 +23,7 @@ const string = (value: unknown) => typeof value === 'string'
 const strings = (value: unknown) => value === undefined || Array.isArray(value) && value.every(string)
 function safeStep(step: unknown): step is Step {
   return record(step) && string(step.id) && ['agent','module','approval','task-graph'].includes(String(step.type))
-    && ['type','title','output','instructions','uses','role'].every(k => step[k] === undefined || string(step[k]))
+    && ['type','title','output','instructions','uses','role','environment'].every(k => step[k] === undefined || string(step[k]))
     && ['acceptance','writes','allowRoles','dependsOn'].every(k => strings(step[k]))
     && (step.input === undefined || record(step.input) && Object.values(step.input).every(v => record(v) && string(v.from) && string(v.contract)))
 }
