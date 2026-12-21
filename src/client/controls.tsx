@@ -180,9 +180,10 @@ function trapTab(event: globalThis.KeyboardEvent, dialog: HTMLElement) {
   }
 }
 /** Accessible modal dialog with focus trapping, Escape/backdrop dismissal, and focus restoration. */
-export function Modal({ open, onClose, title, closeLabel, description, footer, className, children }: {
+export function Modal({ open, suspended, onClose, title, closeLabel, description, footer, className, children }: {
   open: boolean; onClose: () => void; title: string; closeLabel: string; description?: string; footer?: ReactNode; className?: string
-  children?: ReactNode
+  /** Keep the draft mounted while another dialog owns the keyboard. */
+  suspended?: boolean; children?: ReactNode
 }) {
   const dialog = useRef<HTMLDivElement>(null)
   // Keep `onClose` in a ref so parent re-renders (e.g., background polls) do not re-run the effect and reset focus.
@@ -191,16 +192,20 @@ export function Modal({ open, onClose, title, closeLabel, description, footer, c
   useEffect(() => {
     if (!open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    return () => opener?.focus()
+  }, [open])
+  useEffect(() => {
+    if (!open || suspended) return
     dialog.current?.focus()
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') close.current()
       else if (event.key === 'Tab' && dialog.current) trapTab(event, dialog.current)
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown); opener?.focus() }
-  }, [open])
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open, suspended])
   if (!open) return null
-  return createPortal(<div className="dt-modal-root" role="presentation">
+  return createPortal(<div className="dt-modal-root" role="presentation" style={suspended ? { display: 'none' } : undefined}>
     <div className="dt-modal-mask" aria-hidden="true" onClick={onClose} />
     <div ref={dialog} className={cx('dt-modal', className)} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
       <div className="dt-modal-header">

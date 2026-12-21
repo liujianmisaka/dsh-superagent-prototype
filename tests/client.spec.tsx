@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, useState, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import { click, field, text, type } from './fixtures/panel.tsx'
+import { server, usePanelServer } from './fixtures/panel-server.ts'
 import { ApiError, caller, randomId, usePoll } from '../src/client/api.ts'
 import { apply } from '../src/client/index.tsx'
 import { zh } from '../src/client/locales.ts'
@@ -64,6 +67,61 @@ it('registers a localized main panel, sidebar entry and Plugin Manager row page,
   expect(main.options).toMatchObject({ key: 'dsh-superagent', locale: 'dshSuperagent' })
   expect(nav.options).toMatchObject({ id: 'dsh-superagent', order: 10, locale: 'dshSuperagent' })
   expect(nav.options.label?.()).toBe('Superagent')
+})
+
+describe('project directory selection in the Harness panel', () => {
+  let view: Awaited<ReturnType<typeof render>>
+  usePanelServer(() => view?.dispose())
+  async function openForm(renderFactorySlot: unknown) {
+    server.setup.local = true
+    server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0, items: [
+      { id: 'default', name: 'Default', path: 'D:\\dev\\Default', ref: 'HEAD', github: undefined,
+        restartRequired: false, limit: 3, running: 0, queued: 0, paused: false, configured: true },
+    ] }
+    view = await render(fixture([]).main, { t, renderFactorySlot })
+    await click('项目与账号')
+    await click(zh['projects.add'])
+    return field<HTMLInputElement>(zh['projects.path'])
+  }
+
+  it('keeps the draft on cancel and checks the selected host path before explicit registration', async () => {
+    let flow!: DirectoryFlowOwnerProps
+    const input = await openForm((name: string, owner: DirectoryFlowOwnerProps) => {
+      expect(name).toBe('directory.browser')
+      flow = owner
+      return null
+    })
+    await type(input, 'D:\\dev\\Draft')
+    await click('选择文件夹')
+    expect(flow.open).toBe(true)
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      flow.onCancel()
+    })
+    expect(input.isConnected).toBe(true)
+    expect(input.value).toBe('D:\\dev\\Draft')
+    await click('选择文件夹')
+    await act(async () => flow.onPicked('d:\\dev\\DEFAULT'))
+    expect(text()).toContain('该目录已添加')
+    await click('选择文件夹')
+    const path = 'D:\\dev\\示例 Project'
+    await act(async () => flow.onPicked(path))
+    expect(input.value).toBe(path)
+    expect(field<HTMLInputElement>(zh['projects.name']).placeholder).toBe('示例 Project')
+    expect(server.requests.some(r => r.path === 'projects')).toBe(false)
+    await click(zh['projects.open'])
+    expect(server.requests.find(r => r.path === 'projects')?.body).toEqual({ name: '示例 Project', path, ref: 'HEAD' })
+  })
+
+  it('restores manual entry when the picker is unavailable', async () => {
+    const input = await openForm((_: string, _owner: DirectoryFlowOwnerProps, options: { fallback: React.ReactNode }) => options.fallback)
+    await click('选择文件夹')
+    expect(text()).toContain('请手动填写绝对路径')
+    await type(input, 'D:\\dev\\Manual')
+    expect(text()).not.toContain('请手动填写绝对路径')
+    await click(zh['projects.open'])
+    expect(server.requests.find(r => r.path === 'projects')?.body).toMatchObject({ name: 'Manual' })
+  })
 })
 
 it('opens a listed Session through the workspace from the main panel', async () => {

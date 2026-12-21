@@ -1,5 +1,6 @@
 /** Root panel shell: header with global search and glossary, top-level navigation tabs, and active route view. */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { Glyph, Navigation, Workbench } from '../../packages/panel-ui/workbench.tsx'
 import type { SearchView } from './api.ts'
 import { Button, Dot, Icon, Input, Modal, SegmentedTabs } from './controls.tsx'
@@ -27,6 +28,7 @@ import { When } from './widgets.tsx'
 export interface AppProps {
   t: T; openSession: (sessionId: string) => Promise<void>
   deploymentForm: DeploymentForm
+  renderDirectory?: (owner: DirectoryFlowOwnerProps) => ReactNode
 }
 
 function Glossary({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -143,10 +145,21 @@ function Header({ masterId, title, manage }: { masterId?: string; title: string;
   </header>
 }
 
-function Pages({ route, openTab, deploymentForm, select }: { select: (id: string) => void; route: Route; openTab: (tab: Tab) => void; deploymentForm: DeploymentForm }) {
+function Pages({ route, openTab, deploymentForm, select, renderDirectory }: Pick<AppProps, 'deploymentForm' | 'renderDirectory'> & {
+  select: (id: string) => void; route: Route; openTab: (tab: Tab) => void
+}) {
   const { t } = usePanel()
   const { state, error, reload } = usePanelData()
   const [managing, manage] = useState(false)
+  const [picker, setPicker] = useState<DirectoryFlowOwnerProps>()
+  const pickDirectory = renderDirectory && ((onPicked: (path: string) => void, onError: (message: string) => void) => {
+    setPicker({
+      open: true, busy: false,
+      onPicked: path => { setPicker(undefined); onPicked(path) },
+      onCancel: () => setPicker(undefined),
+      onError: message => { setPicker(undefined); onError(message) },
+    })
+  })
   const catalog = state?.projects
   const current = catalog?.items.find(p => p.id === catalog.current)
   const zh = t('lang') === 'zh'
@@ -196,9 +209,10 @@ function Pages({ route, openTab, deploymentForm, select }: { select: (id: string
     <div ref={pageRef} className="dt-page">
       <Header masterId={state?.masterId} title={label(selected)} manage={catalog &&
         <Button variant="outline" onClick={() => manage(true)} icon={<Glyph name="folder" />}>{manageLabel}</Button>} />
-      {catalog && <Modal className="dt-project-dialog" open={managing} title={manageLabel} closeLabel={t('close')} onClose={() => manage(false)}>
-        <ProjectBar projects={catalog} select={id => { manage(false); if (id !== catalog.current) select(id) }} />
+      {catalog && <Modal className="dt-project-dialog" open={managing} suspended={!!picker} title={manageLabel} closeLabel={t('close')} onClose={() => manage(false)}>
+        <ProjectBar projects={catalog} pickDirectory={pickDirectory} select={id => { manage(false); if (id !== catalog.current) select(id) }} />
       </Modal>}
+      {picker && renderDirectory?.(picker)}
       {current?.restartRequired && <p className="dt-banner" role="status">{zh ? '当前项目已暂停派发。请重启 SuperAgent 使来源变更生效。' : 'Dispatch suspended. Restart SuperAgent to apply the source change.'}</p>}
       {error && state && <p className="dt-error" role="status">{error.message}</p>}
       <main id="dt-page" role="tabpanel" aria-labelledby={'dt-page-' + selected} className="dt-main">
@@ -216,7 +230,7 @@ export function App(props: AppProps) {
   return <ProjectApp key={projectId} {...props} projectId={projectId} select={select} />
 }
 
-function ProjectApp({ t, openSession, deploymentForm, projectId, select }: AppProps & { projectId?: string; select: (id: string) => void }) {
+function ProjectApp({ t, openSession, deploymentForm, renderDirectory, projectId, select }: AppProps & { projectId?: string; select: (id: string) => void }) {
   const [location, setLocation] = useState<Location>(() => projectId ? { route: { page: 'issues' }, stack: [] } : initialLocation())
   useEffect(() => { if (!projectId || projectId === 'default') remember(location) }, [projectId, location])
   // Preserve the last opened settings group across navigation so the Settings tab reopens at it.
@@ -229,6 +243,6 @@ function ProjectApp({ t, openSession, deploymentForm, projectId, select }: AppPr
   const openTab = useCallback((tab: Tab) => move(current => ({ stack: [], route: tab === 'settings'
     ? settingsRoute(lastSettingsGroup(current)) : { page: tab, id: undefined } })), [move])
   return <PanelProvider projectId={projectId} t={t} openSession={openSession} navigate={navigate} back={back} backLabel={routeLabel(t, location.stack.at(-1) ?? HOME)}>
-    <Pages select={select} route={location.route} openTab={openTab} deploymentForm={deploymentForm} />
+    <Pages select={select} route={location.route} openTab={openTab} deploymentForm={deploymentForm} renderDirectory={renderDirectory} />
   </PanelProvider>
 }

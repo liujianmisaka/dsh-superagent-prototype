@@ -1,5 +1,6 @@
 /** Project selection is local to this panel. Each mounted provider keeps its original request scope. */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { Glyph } from '../../packages/panel-ui/workbench.tsx'
 import { GitlabAccountsPanel, GitlabBinding } from './gitlab.tsx'
 import type { GitlabTarget } from '../app/gitlab-client.ts'
 import { JiraAccountsPanel, JiraBinding } from './jira.tsx'
@@ -110,12 +111,16 @@ function useOrigin(path: string, retry: number) {
   return result?.path === path ? result : undefined
 }
 
-function ProjectForm({ projects, existing, saving, done }: {
+type PickDirectory = (onPicked: (path: string) => void, onError: (message: string) => void) => void
+
+function ProjectForm({ projects, existing, saving, done, pickDirectory }: {
+  pickDirectory?: PickDirectory
   projects: Catalog; existing?: Catalog['items'][number]; saving(busy: boolean): void; done(id?: string): void
 }) {
   const { t, call } = usePanel()
   const zh = t('lang') === 'zh'
   const [path, setPath] = useState(existing?.path ?? '')
+  const pathId = useId()
   const [alias, setAlias] = useState(''), [ref, setRef] = useState('')
   const [provider, setProvider] = useState(existing?.gitlab ? 'gitlab' : existing?.jira ? 'jira' : existing?.github ? 'github' : 'local')
   const [gl, setGl] = useState<GitlabTarget>(() => ({
@@ -133,6 +138,15 @@ function ProjectForm({ projects, existing, saving, done }: {
   const [account, setAccount] = useState(existing?.github?.accountId)
   const [manual, setManual] = useState(existing?.github?.repository ?? '')
   const [error, setError] = useState('')
+  const [pickerError, setPickerError] = useState('')
+  function changePath(value: string) {
+    setPickerError('')
+    if (value === path) return
+    setError('')
+    setPath(value)
+    setManual('')
+    setGl(previous => ({ ...previous, project: '', accountId: '' }))
+  }
   const root = path.trim().replace(/^"(.+)"$/, '$1')
   const folder = root.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
   const name = alias.trim() || folder
@@ -167,13 +181,22 @@ function ProjectForm({ projects, existing, saving, done }: {
   return <form className="dt-card" onChange={() => setError('')} onSubmit={e => { e.preventDefault(); void save.run() }}>
     <fieldset className="dt-fieldset" disabled={save.busy}>
       <strong>{existing ? zh ? '配置来源 · ' + existing.name : 'Configure source · ' + existing.name : t('projects.add')}</strong>
-      {!existing && <label className="dt-field">
-        {t('projects.path')}
-        <Input required aria-label={t('projects.path')} value={path} placeholder={projects.items[0]?.path.includes('\\') ? 'D:\\dev\\MyApp' : '/home/me/MyApp'}
-          onChange={e => { setPath(e.target.value); setManual(''); setGl({ ...gl, project: '', accountId: '' }) }} />
-        <small>{zh ? '填写运行 SuperAgent 的电脑上已有的代码目录。已添加的项目可直接点击「配置来源」。' :
-          'Use an existing checkout on the SuperAgent host. For a registered project, choose Configure source.'}</small>
-      </label>}
+      {!existing && <div className="dt-field">
+        <label htmlFor={pathId}>{t('projects.path')}</label>
+        <div className="dt-filters">
+          <Input id={pathId} className="dt-project-path" required aria-label={t('projects.path')} value={path}
+            placeholder={projects.items[0]?.path.includes('\\') ? 'D:\\dev\\MyApp' : '/home/me/MyApp'}
+            onChange={e => changePath(e.target.value)} />
+          {pickDirectory && <Button variant="outline" icon={<Glyph name="folder" />} onClick={() => {
+            setPickerError('')
+            pickDirectory(changePath, message => setPickerError((zh ? '无法打开目录选择器，请手动填写绝对路径。' :
+              'Cannot open the folder picker. Enter an absolute path manually.') + (message ? ' ' + message : '')))
+          }}>{zh ? '选择文件夹' : 'Choose folder'}</Button>}
+        </div>
+        {pickerError && <p role="alert" className="dt-error">{pickerError}</p>}
+        <small>{zh ? '请选择运行 SuperAgent 的电脑上的 Git 仓库根目录，也可直接粘贴绝对路径。' :
+          'Choose a Git repository root on the SuperAgent host or paste its absolute path.'}</small>
+      </div>}
       {duplicate ? <p className="dt-error" role="alert">{zh ? '该目录已添加，请选择「' + duplicate.name + '」并点击「配置来源」。' :
         'Already registered. Select ' + duplicate.name + ' and choose Configure source.'}</p> : <>
         <div className="dt-filters">
@@ -234,7 +257,7 @@ function ProjectForm({ projects, existing, saving, done }: {
   </form>
 }
 
-export function ProjectBar({ projects, select }: { projects: Catalog; select: (id: string) => void }) {
+export function ProjectBar({ projects, select, pickDirectory }: { projects: Catalog; select: (id: string) => void; pickDirectory?: PickDirectory }) {
   const { t, call } = usePanel()
   const { reload } = usePanelData()
   const zh = t('lang') === 'zh'
@@ -320,7 +343,7 @@ export function ProjectBar({ projects, select }: { projects: Catalog; select: (i
     </div>}
 
     {binding && <div hidden={confirm}><ProjectForm saving={saving} key="bind" projects={projects} existing={current} done={() => { bind(false); notify(t('saved')); void reload() }} /></div>}
-    {adding && <div hidden={confirm}><ProjectForm saving={saving} key="add" projects={projects} done={id => { if (id) select(id) }} /></div>}
+    {adding && <div hidden={confirm}><ProjectForm saving={saving} key="add" projects={projects} pickDirectory={pickDirectory} done={id => { if (id) select(id) }} /></div>}
     </div></div>
   </section>
 }
