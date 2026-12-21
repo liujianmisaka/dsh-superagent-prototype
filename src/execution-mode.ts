@@ -11,10 +11,11 @@ export function directMode(mode: ExecutionMode | undefined, issue: { title: stri
   return analysis.test(request) && !mixed.test(request) ? 'read-only' : 'isolated'
 }
 
-/** Old runs had no setting and must keep using worktrees. Integrated revisions need a private checkout for review. */
-export function stageMode(run: { environment?: ExecutionMode; integrated: string; checkoutBase?: string },
+/** Integrated revisions need a private checkout for review. */
+export function stageMode(run: { environment: ExecutionMode; integrated: string; checkoutBase: string },
   node: { environment?: ExecutionMode; contract: string }) {
-  const choice = run.environment === 'auto' ? node.environment ?? 'auto' : run.environment ?? 'isolated'
+  if (node.contract === 'verify.v1') return 'isolated'
+  const choice = run.environment === 'auto' ? node.environment ?? 'auto' : run.environment
   if (node.contract !== 'code.v1') return choice === 'isolated' || run.integrated !== run.checkoutBase ? 'isolated' : 'read-only'
   return choice === 'auto' ? 'isolated' : choice
 }

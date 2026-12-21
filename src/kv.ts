@@ -2,8 +2,7 @@
  * Typed key-value store keys and key families grouped by the single component that owns and writes each family.
  * Readers and writers refer to a record by its entry here so each key is spelled once with its value type.
  */
-import type { WorkflowBinding, SavedTemplate } from './app/workflows.ts'
-import type { StageVersion } from './app/stages.ts'
+import type { WorkflowBinding } from './app/workflows.ts'
 import type { PromptVersion } from './app/prompts.ts'
 import type { SettingsVersion } from './app/store.ts'
 import type { SettingsSave } from './policy.ts'
@@ -27,8 +26,7 @@ export const KV = {
   settings: { revision: record<number>('settings-revision'),
     block: family<number, [block: SettingsSave]>('settings-block-revision:'),
     version: family<SettingsVersion, [revision: number]>('settings-version:') },
-  workflows: { templates: record<SavedTemplate[]>('workflow-templates'), binding: family<WorkflowBinding>('workflow-ticket:') },
-  stages: { revision: record<number>('workflow-stages-revision'), version: family<StageVersion, [revision: number]>('workflow-stages-version:') },
+  workflows: { binding: family<WorkflowBinding>('workflow-ticket:') },
   /** Prompts: current revision and saved prompt versions. */
   prompts: { revision: record<number>('prompt-revision'), version: family<PromptVersion, [revision: number]>('prompt-version:'),
     /** The built-in text of a prompt part an override was edited from, by its `base`, which shows what an upgrade changed. */

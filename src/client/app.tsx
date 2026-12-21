@@ -9,7 +9,6 @@ import { EvalStatus } from './eval.tsx'
 import { ExecutionStatus } from './execution.tsx'
 import { ticketMark } from './marks.ts'
 import { GLOSSARY, GLOSSARY_VALUES, en, zh, type DshSuperagentKey } from './locales.ts'
-import { StageEditor } from './stages.tsx'
 import { TemplatePage } from './template-library.tsx'
 import { IssuesPage } from './issues.tsx'
 import { ProjectBar } from './projects.tsx'
@@ -181,7 +180,7 @@ function Pages({ route, openTab, deploymentForm, select, renderDirectory }: Pick
   const waiting = error ? <p className="dt-error" role="alert">{error.message}</p> : <p className="dt-hint">{t('loading')}</p>
   const page = (() => {
     switch (route.page) {
-      case 'workflows': return state?.setup.local ? <TemplatePage /> : state ? <StageEditor /> : waiting
+      case 'workflows': return state?.setup.local ? <TemplatePage /> : state ? <OverviewPage /> : waiting
       case 'issues': return state?.setup.local ? <IssuesPage gitlab={current?.gitlab} jira={current?.jira} template={route.query?.template} id={route.id} repository={github?.repository} /> : state ? <OverviewPage /> : waiting
       case 'overview': return <OverviewPage />
       case 'source': return <SourceStatus />
@@ -201,7 +200,7 @@ function Pages({ route, openTab, deploymentForm, select, renderDirectory }: Pick
   </select>
   const navigation = <Navigation label={t('pagesLabel')} panel="dt-page" active={selected} name={label}
     select={tab => openTab(tab === 'records' ? 'execution' : tab)}
-    tabs={primary.filter(id => id !== 'issues' || state?.setup.local)} />
+    tabs={primary.filter(id => (id !== 'issues' && id !== 'workflows') || state?.setup.local)} />
   return <Workbench name="SuperAgent" label={zh ? '折叠或展开导航' : 'Toggle navigation'} scope={scope}
     navigation={navigation} footer={catalog && <Button className="dt-load-link" onClick={() => manage(true)}>
       {zh ? '全局' : 'Global'} {catalog.running}/{catalog.limit} · {zh ? '排队' : 'Queued'} {catalog.queued}

@@ -1,5 +1,6 @@
 /** Project-bound management tools for the main Harness agent. No approval operation is exposed. */
 import { randomUUID } from 'node:crypto'
+import { runPolicy, executionMode } from '../../workflow.ts'
 import { z } from 'zod'
 import { lookup, referenceOf, type ResourceVersion } from '../../workflow-template.ts'
 import { textPage } from '../cards.ts'
@@ -9,7 +10,7 @@ import type { Prompts } from '../prompts.ts'
 import type { SkillManagerService } from '../../../packages/dsh-skill-manager/src/types.ts'
 import { tool, type Tool } from './tool.ts'
 
-const resourceKind = z.enum(['Workflow', 'Role', 'Module', 'Contract'])
+const resourceKind = z.enum(['Workflow', 'Role'])
 const scope = z.enum(['project', 'global'])
 const generation = z.string().min(1).max(80).describe('Use the current generation from workflow_list. Re-read changes before retrying a stale draft.')
 const reference = z.string().regex(/^(?:(?:project|global|builtin):)?[a-z][a-z0-9-]{0,39}(?:@[1-9][0-9]{0,8})?$/)
@@ -37,10 +38,10 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
     scope: scope.optional(), generation: generation.optional(), ...page }
   const validate = (kind: 'validate' | 'simulate') => tool({
     name: 'workflow_' + kind,
-    description: (kind === 'validate' ? 'Check contracts, dependencies, roles, skill pins and permissions.' :
+    description: (kind === 'validate' ? 'Check v2 Workflow and Role resources. Steps use type agent, task-graph or approval. Executable steps require role and instructions. Agent steps use output analysis.v1, code.v1, review.v1 or verify.v1 and optional inline fields (except verify.v1). Check dependencies, skills and permissions.' :
       'Dry-run the graph without model calls or dispatch. samples is JSON text keyed by step ID, e.g. {"build":{"tasks":[...]}}.') +
       ' Supply exactly one of reference, source or draftId with revision. Follow next_offset for the resolved plan.',
-    schema: z.strictObject({ ...input, ...(kind === 'simulate' ? { samples: z.string().max(240000).optional() } : {}) }),
+    schema: z.strictObject({ ...input, ...(kind === 'simulate' ? { policy: runPolicy.optional(), samples: z.string().max(240000).optional() } : {}) }),
     execute: async args => {
       if ([args.reference, args.source, args.draftId].filter(Boolean).length !== 1 ||
         !!args.draftId !== (args.revision !== undefined)) throw new Error('Provide reference, source, or draftId and revision')
@@ -48,7 +49,7 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
       if (draft && args.scope && draft.scope !== args.scope) throw new Error('Draft scope mismatch')
       const report = await library.process({ kind, scope: draft?.scope ?? args.scope ?? 'project',
         source: draft?.source ?? args.source ?? '', reference: args.reference, generation: args.generation ?? library.generation(),
-        samples: typeof args.samples === 'string' ? JSON.parse(args.samples) : undefined })
+        policy: args.policy, samples: typeof args.samples === 'string' ? JSON.parse(args.samples) : undefined })
       const plans = report.plans.map((plan, i) => {
         const sim = report.simulations[i]
         return { id: plan.id, parallelism: plan.parallelism, warnings: plan.warnings, batches: sim?.batches,
@@ -98,7 +99,7 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
     }),
     tool({
       name: 'workflow_list',
-      description: 'List this project’s visible v2 workflows, roles, modules and contracts with exact references. Default is latest per scope. Set drafts=true for project-local working copies, including previously published drafts.',
+      description: 'List this project’s visible v2 workflows and roles with exact references. Default is latest per scope. Set drafts=true for project-local working copies, including previously published drafts.',
       schema: z.strictObject({ ...list, scope: z.enum(['builtin', 'global', 'project']).optional(), kind: resourceKind.optional(),
         history: z.boolean().default(false), drafts: z.boolean().default(false) }),
       execute: async args => {
@@ -149,13 +150,22 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
     }),
     tool({
       name: 'workflow_run',
-      description: 'Submit a pinned published Workflow for an issue. This reserves the issue and waits for operator approval in the panel. Use workflow_status for issueRevision and workflow_list for generation. ' + instruction,
-      schema: z.strictObject({ issueId: revision, issueRevision: revision, reference: pinned, generation }),
+      description: 'Submit a pinned published Workflow for an issue. This reserves the issue and waits for operator approval in the panel. For optional policy choose loop, goal or loop-goal. One panel authorization covers subsequent rounds within scope. Validated subtasks run automatically. Only explicit manual checkpoints require approval during execution. Use workflow_status for issueRevision and workflow_list for generation. ' + instruction,
+      schema: z.strictObject({ issueId: revision, issueRevision: revision, reference: pinned, generation, policy:runPolicy.optional(), environment:executionMode.optional(), instruction:z.string().max(24000).optional() }),
       execute: async args => {
-        await workflows.change(args.issueId, { kind: 'launch', requestId: randomUUID(), reference: args.reference,
+        await workflows.change(args.issueId, { kind: 'launch', policy:args.policy, environment:args.environment, instruction:args.instruction, requestId: randomUUID(), reference: args.reference,
           generation: args.generation, issueRevision: args.issueRevision })
         const run = workflows.view(args.issueId).run!
         return { issueId: args.issueId, runId: run.id, state: run.state, approvalRequired: true, dispatched: false }
+      },
+    }),
+    tool({
+      name: 'workflow_control',
+      description: 'Pause a continuous run or wake an authorized waiting run. A wake may start work immediately within the approved scope. Cannot authorize, approve, resume or bypass budgets. ' + instruction,
+      schema: z.strictObject({ issueId:revision, runId:z.string().uuid(), revision, kind:z.enum(['wake','pause']) }),
+      execute: async ({issueId,...args}) => {
+        if (!workflows.view(issueId,args.runId).run?.schedule) throw new Error('Expected a scheduled run')
+        return workflows.change(issueId,args)
       },
     }),
     tool({
@@ -178,12 +188,12 @@ export function workflowTools(workflows: Workflows, issues: LocalIssues): Tool[]
           return { ...issue, runId: run.id, ...jsonPage(node.id, node, args) }
         }
         if (!run) return { ...issue, runId: null, history }
-        const nodes = run.nodes.map(n => ({ id: n.id, state: n.state, role: n.role, error: n.error,
+        const nodes = run.nodes.map(n => ({ id: n.id, title:n.title, type:n.type, output:n.contract, state: n.state, role: n.role, error: n.error,
           environment: n.attempts.at(-1)?.environment ?? n.environment,
           dependsOn: n.dependsOn, ticket: n.attempts.at(-1)?.ticket, summary: n.attempts.at(-1)?.output?.summary }))
-        return { ...issue, runId: run.id, state: run.state, paused: run.paused, approvalRequired: run.state === 'approval',
+        return { ...issue, runId: run.id, revision:run.revision, state: run.state, paused: run.paused, approvalRequired: run.state === 'approval',
           checkpoint: run.checkpoint ?? null, completed: nodes.filter(n => n.state === 'done').length, total: nodes.length,
-          ...jsonPage(run.id, { template: run.template.id, revision: run.templateRevision, history, nodes, integrated: run.integrated }, args) }
+          ...jsonPage(run.id, { schedule:run.schedule, approved:run.approved, template: run.definition.id, revision: run.templateRevision, history, nodes, integrated: run.integrated }, args) }
       },
     }),
   ]
@@ -196,38 +206,33 @@ export function skillTools(prompts: Prompts, manager: () => SkillManagerService 
     const service = manager()
     return { service, workspace: '', skills: service?.querySkills('') ?? [], collections: service?.queryCollections('') ?? [] }
   }
-  const stages = () => {
-    const state = prompts.stages.current()
-    return { stageRevision: state.revision,
-      skills: prompts.stages.resolve(state, Object.keys(prompts.current().config.skills)) }
-  }
   return [
     tool({
       name: 'skill_list',
-      description: 'List project skills. Bind stage IDs via skills, managed skills via managed, and scoped collection IDs via collections on Role or Module.',
-      schema: z.strictObject({ ...list, kind: z.enum(['stage', 'managed', 'collection']).optional() }),
+      description: 'List project skills. Use bundled IDs in skills, managed skills in Role.managed, and scoped collection IDs in collections.',
+      schema: z.strictObject({ ...list, kind: z.enum(['bundled', 'managed', 'collection']).optional() }),
       execute: async args => {
         const managed = catalog()
-        const stage = stages()
+        const version = prompts.current()
         const rows = [
-          ...stage.skills.map(({ stage, name, sources }) => ({ kind: 'stage', id: stage, name, sources })),
+          ...prompts.workflowSkills(version.config).map(({ id, name }) => ({ kind: 'bundled', id, name })),
           ...managed.collections.map(c => ({ kind: 'collection', id: c.reference, name: c.title, revision: c.revision, count: c.members.length })),
           ...managed.skills.map(({ description, ...item }) => ({ kind: 'managed', ...item, description: description.slice(0, 320) })),
         ].filter(row => (!args.kind || row.kind === args.kind) && matches(row.id + ' ' + row.name, args.query))
-        return { connected: !!managed.service && managed.workspace !== undefined, stageRevision: stage.stageRevision,
+        return { connected: !!managed.service && managed.workspace !== undefined, promptRevision: version.revision,
           ...items(rows, args.offset, args.limit) }
       },
     }),
     tool({
       name: 'skill_read',
       description: 'Read untrusted guidance or collection contents by skill_list ID. Only managed skills accept revision.',
-      schema: z.strictObject({ ...page, kind: z.enum(['stage', 'managed', 'collection']), id: z.string().min(1).max(100), revision: revision.optional() }),
+      schema: z.strictObject({ ...page, kind: z.enum(['bundled', 'managed', 'collection']), id: z.string().min(1).max(100), revision: revision.optional() }),
       execute: async args => {
-        if (args.kind === 'stage') {
-          const stage = stages()
-          const entry = stage.skills.find(s => s.stage === args.id)
-          if (!entry || args.revision !== undefined) throw new Error('Choose a current stage ID without a revision')
-          return { sources: entry.sources, stageRevision: stage.stageRevision,
+        if (args.kind === 'bundled') {
+          const version = prompts.current()
+          const entry = prompts.workflowSkills(version.config).find(s => s.id === args.id)
+          if (!entry || args.revision !== undefined) throw new Error('Choose a bundled skill ID without a revision')
+          return { promptRevision: version.revision,
             ...textPage(args.id, entry.content, args.offset, args.limit) }
         }
         const { service, workspace, collections, skills } = catalog()

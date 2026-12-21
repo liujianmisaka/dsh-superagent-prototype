@@ -28,7 +28,7 @@ See [Windows and local issue setup](docs/local-issues.md) for the PowerShell lau
 
 ## Project skills and collections
 
-Open **Superagent → Workflows → Project defaults** to customize the nine stages. Use **Skill Manager → Collections** to group managed skills globally or per project. Bind collections to roles and modules in the workflow editor. See the [project skills guide](docs/project-skills.md) for examples.
+Open **Superagent → Workflows** to choose steps and assign roles. **Roles** lists instructions, permissions, skills and the workflows using each role. Use **Skill Manager → Collections** to group reusable skills. See the [project skills guide](docs/project-skills.md) for examples.
 
 ## GitHub setup
 

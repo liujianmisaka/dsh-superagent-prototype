@@ -141,7 +141,7 @@ export class Runtime extends Service implements SourceHost {
       const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, context: ctx,
         promptVersion: id => this.sessions.promptVersion(id), mayRead: (id, revision) => this.sessions.mayRead(id, revision),
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
-      const sessions = this.sessions = new Sessions({ context: ctx, projectRoot: machine.localRepository, manager: () => skillManager, store, prompts, effects, health: board.claim('models'), masterId,
+      const sessions = this.sessions = new Sessions({ context: ctx, usage: (...args) => this.workflows?.usage(...args) ?? false, projectRoot: machine.localRepository, manager: () => skillManager, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
         closing: () => this.closing(), environment,
         tools: (agent, ticket) => {
@@ -227,7 +227,7 @@ export class Runtime extends Service implements SourceHost {
           requestPass: () => passes.request(),
         })
         const library = new TemplateLibrary(store.db, project?.manager.templateDatabase ?? store.db, machine.localRepository, () => skillManager,
-          () => prompts.stages.current().revision)
+          () => prompts.current().revision, () => ctx.get('superagentMcp')?.workflowTools(masterId) ?? [])
         this.workflows = new Workflows(store, this.issues, prompts, commands, engine, () => passes.request(), library)
         this.disposers.push(sources.register(this.issues.kind()))
       }

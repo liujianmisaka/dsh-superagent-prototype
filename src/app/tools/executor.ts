@@ -1,4 +1,5 @@
 /** Executor Session tools for reading ticket context, acknowledging requests, managing threads, handing back out-of-scope triggers, and reporting status. */
+import { writeScoped } from '../../infra/scoped-write.ts'
 import { z } from 'zod'
 import { liveTicket, type EngineForExecutor, type Ticket } from '../../core/index.ts'
 import { KV } from '../../kv.ts'
@@ -24,7 +25,28 @@ export interface ExecutorToolsHost {
 
 export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
   const ticketId = ticket.id
+  const binding = ticket.mandate.actor.source==='local' && host.resources.store.get(KV.workflows.binding(ticketId))
   return [
+    ...binding && binding.scoped && binding.role.access==='write' && binding.input.task.contract==='code.v1' ? [tool({
+      name:'orchestrator_write',
+      description:'Commit one approved UTF-8 file in this isolated checkout. Use null to delete a regular file.',
+      schema:z.strictObject({file:z.string(),content:z.string().max(500000).nullable()}),
+      execute:async ({file,content},signal)=>{
+        const current = host.store.tickets.get(ticketId)
+        const execution = current?.execution
+        if (!current || !execution || execution.mode!=='isolated' || !liveTicket(current)) throw new Error('Expected a live isolated ticket')
+        const cwd = execution.directory
+        const git = (...args:string[])=>host.resources.commands.withSignal(signal).git(['--literal-pathspecs',...args],cwd)
+        if ((await git('branch','--show-current')).trim()!=='agent/'+execution.name) throw new Error('Unexpected branch')
+        signal.throwIfAborted()
+        writeScoped(cwd,binding.input.task.writes,file,content)
+        await git('add','--',file)
+        if ((await git('diff','--cached','--name-only','--',file)).trim())
+          await git('-c','user.name=SuperAgent','-c','user.email=workflow@localhost','-c','core.hooksPath=.git/no-hooks',
+            'commit','--no-gpg-sign','-m','Update '+file,'--',file)
+        return {head:(await git('rev-parse','HEAD')).trim()}
+      },
+    })] : [],
     readTool('Read one page of a resource of this ticket that the resource parameter lists. Follow next_offset, and next_resource where a page names one.',
       true, (resource, offset, limit, signal) => readResource(host.resources, resource, offset, limit, ticketId, signal)),
     tool({

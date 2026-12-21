@@ -348,7 +348,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/context.ts` | The built-in prompt text, read from `prompts/`, and the transcript entries Sessions read |
 | `packages/dsh-skill-manager/src/collections.ts` | Collection membership and scope request validation |
 | `packages/dsh-skill-manager/src/collection-editor.tsx` | Global and project collection management and member revision selection |
-| `src/app/stages.ts` | Workflow stage defaults and project revisions |
+| `src/client/run-settings.tsx` | Dispatch policies and round budgets |
+| `src/infra/scoped-write.ts` | Isolated file delivery for scoped runs |
+| `src/app/rounds.ts` | Plan and evaluate finite rounds and account for daily budgets |
 | `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
 | `src/app/sessions.ts` | Sessions |
 | `src/app/source-preview.ts` | Bounded source previews scoped to the current checkout and associated execution worktrees |
@@ -367,9 +369,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/executor.ts` | An Executor Session's tools |
 | `src/execution-mode.ts` | Shared rules for direct execution, workflow snapshots and panel previews |
 | `src/workflow-resolution.ts` | Shared reference lookup, dependency and inheritance resolution for the panel and compiler |
-| `src/workflow-template.ts` | Workflow v2 resources, module compilation, contracts and simulation |
-| `src/workflow.ts` | Workflow v1 contracts, graph validation and path scope rules |
-| `src/stages.ts` | Stage identifiers and project guidance over built-in defaults |
+| `src/workflow-steps.ts` | Step presets and lossless detection of sequential workflow dependencies |
+| `src/workflow-template.ts` | Workflow v2 resources, step compilation, inline fields and simulation |
+| `src/workflow.ts` | Task contracts, graph validation and path scope rules |
+| `src/workflow-skills.ts` | Standard bundled skill identifiers |
 | `src/lan.ts` | Private IPv4 validation and local interface selection for both launchers |
 | `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
 | `src/app/api.ts` | `Api`, every route with its parameters, query, body and response, and the filters of the lists; it imports only types, so the panel bundles it |
@@ -408,15 +411,16 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/gitlab.tsx` | GitLab accounts, repository matching, issue filters and details |
 | `src/client/jira.tsx` | Jira account management, project discovery and JQL binding form |
 | `src/client/projects.tsx` | Project switcher, registration form and global worker limit |
-| `src/client/stages.tsx` | Project stage overrides, history and role/module binding editor |
+| `src/client/skill-bindings.tsx` | Role and step skill bindings |
 | `packages/panel-ui/workbench.tsx`, `workbench.css` | Shared responsive navigation, filters, badges and Harness theme tokens compiled into each plugin |
 | `packages/dsh-skill-manager/src/diagnostics.tsx` | Grouped skill import diagnostics |
 | `src/client/recent-runs.tsx` | Active workflows and recent execution snapshots with ticket links |
 | `src/client/resource-editor.tsx` | Editing resource identity, role permissions and managed skills |
 | `src/client/workflow-draft.ts` | Guided workflow projection, defaults, and advanced source conversion |
-| `src/client/workflow-form.tsx` | Step editor, dependencies, isolated role and module customizations |
+| `src/client/workflow-guide.tsx` | Per-step roles, skill sources and role usage |
+| `src/client/workflow-form.tsx` | Step editor, dependencies, role customization and step reuse |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
-| `src/client/workflows.tsx` | Shared task dispatch, workflow editor, plan approval, node progress and history |
+| `src/client/workflows.tsx` | Shared task dispatch, workflow editor, launch authorization, manual checkpoints, node progress and history |
 | `src/client/markdown-view.tsx` | Shared report and issue reader, collapsible sections, navigation and line previews |
 | `src/client/code.ts` | Local syntax highlighting and clipboard handling |
 | `src/client/issues.tsx` | Local issue list, editor, dispatch and delivery history |
@@ -471,7 +475,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/tools.spec.ts` | The Sessions' tools: what `orchestrator_read` reads for each role, and the shapes and checks of the other main Session tools |
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |
-| `tests/stages.spec.ts` | Project guidance composition, version history and stale edits |
+| `tests/workflow-skills.spec.ts` | Packaged workflow skills, bindings and team skill name conflicts |
 | `tests/lan.spec.ts` | LAN address discovery, ambiguity and explicit binding restrictions |
 | `tests/launcher.spec.ts` | PowerShell deployment, incremental preparation, profile reuse and LAN launches |
 | `tests/http.spec.ts` | The same-origin, loopback and LAN checks, the status of each kind of failure, the body limit, path parameters and queries |
@@ -534,7 +538,6 @@ A generated column is computed from its row's JSON and is empty outside its set,
 | Prompt versions | `prompt-revision`, `prompt-version:<n>` |
 | Main Session | `master-id` |
 | AI workflow drafts | `workflow_draft` in the project database, including drafts targeting global publication |
-| Workflow stage guidance | `workflow-stages-revision` and `workflow-stages-version:<revision>` |
 | Session prompt history | `session-prompts:<session id>` |
 | Source state | Read positions such as `github-cursor:<number>`, PR CI fingerprints and seen Feishu-topic messages; keys begin with the kind or `thread-` plus a Thread key |
 | Display names | `source-labels:<source id>` |

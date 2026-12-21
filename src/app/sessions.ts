@@ -27,12 +27,13 @@ import type { RegisterTool, Tool } from './tools/tool.ts'
 
 /** Host dependencies used by `Sessions`. */
 export interface SessionsHost {
+  usage?(id:string, attempt?:string, tokens?:number): boolean
   readonly projectRoot?: string
   manager?(): Context['skillManager'] | undefined
   /** DSH Cordis context: sessions, agents, persistence, and their events. */
   readonly context: Context
   readonly store: Pick<Store, 'tickets' | 'settings' | 'get' | 'set' | 'keys'>
-  readonly prompts: Pick<Prompts, 'current' | 'version' | 'compose' | 'skills' | 'stages'>
+  readonly prompts: Pick<Prompts, 'current' | 'version' | 'compose' | 'skills' | 'workflowSkills'>
   readonly effects: Pick<Effects, 'enqueue' | 'handle' | 'idle' | 'pending'>
   /** The `models` health entry, which reports managed sessions waiting on a model-budget retry. */
   readonly health: HealthEntry
@@ -49,7 +50,7 @@ export interface SessionsHost {
  * What Sessions registered for an agent it decorated: the releases of its prompt section, tools and skill scope, the scope
  * its skills are registered in, and the skills of one prompt revision; for a worker's subagent, only its tool limits.
  */
-interface SessionBinding { workflow?: WorkflowBinding; disposers: (() => void)[]; scope?: Context; skills?: { revision: number; stageRevision: number; dispose: () => void }; subagent?: true }
+interface SessionBinding { workflow?: WorkflowBinding; disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
@@ -114,12 +115,12 @@ export class Sessions {
   private denyMcp(agent: Agent, execution: ToolExecution) {
     if (this.isMcp(execution.name) && !this.mcp.get(agent)?.check(agent,execution)) return 'MCP tool not authorized for this session'
   }
-  private bindMcp(agent: Agent, readOnly: boolean, ticket?: string, child = false) {
+  private bindMcp(agent: Agent, readOnly: boolean, ticket?: string, child = false, mcp?: string[]) {
     const host = this.host
     const subscription = this.ctx.inject(['superagentMcp'], scope => {
       const service = scope.superagentMcp
       const expected = ticket ? host.store.tickets.get(ticket)?.execution?.directory : host.projectRoot
-      const release = service.attach(agent, { project: host.masterId, ticket, readOnly, child, cwd: expected ?? this.directory.get(agent.session),
+      const release = service.attach(agent, { project: host.masterId, ticket, readOnly, child, mcp, cwd: expected ?? this.directory.get(agent.session),
         active: () => {
           if (host.closing() || !this.bindings.has(agent)) return false
           const current = ticket && host.store.tickets.get(ticket)
@@ -161,6 +162,21 @@ export class Sessions {
     ctx.on('agent/disposed', ({ agent }) => {
       this.release(agent)
       this.retryHealth.clear(agent.id); this.updateModelHealth()
+    })
+    ctx.on('agent/pre-step', async ({agent}, next) => {
+      const workflow = this.bindings.get(agent)?.workflow
+      if (workflow?.input.round && !this.host.usage?.(workflow.runId)) return {kind:'reject'}
+      return next()
+    })
+    ctx.on('agent/assistant-stream', ({agent,frame}) => {
+      const workflow = this.bindings.get(agent)?.workflow
+      if (!workflow?.input.round) return
+      const attempt = agent.id + '/' + frame.attemptId
+      if (frame.type === 'chunk' && frame.chunk.type === 'usage') {
+        const usage = frame.chunk.usage
+        this.host.usage?.(workflow.runId,attempt,usage.totalTokens ?? (usage.inputTokens + usage.outputTokens))
+      } else if (frame.type === 'end' && frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message')
+        this.host.usage?.(workflow.runId,attempt)
     })
     ctx.on('session/event', (session, event) => {
       const agent = ctx.agents.get(session.id)
@@ -369,15 +385,19 @@ export class Sessions {
     const parent = scopeParentOf(agent)
     const executionRoot = store.tickets.get(ticketId)?.execution
     const readOnly = workflow?.role.access === 'read' || executionRoot?.mode === 'read-only'
-    const tools = readOnly ? ['read', 'read_image', 'glob', 'grep', 'skill'] : WORK_TOOLS
+    const verify = workflow?.input.task.contract === 'verify.v1'
+    const inspect = ['read', 'read_image', 'glob', 'grep', 'skill']
+    const tools = readOnly || workflow?.scoped ? inspect : verify ? [...inspect, 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill'] : WORK_TOOLS
     const allow = tools.filter(name => agent.ctx.tools.get(name, parent))
-    return [agent.ctx.tools.restrict({ allow }), this.bindMcp(agent, readOnly, ticketId, child), agent.ctx.tools.guard(execution => {
+    return [agent.ctx.tools.restrict({ allow }), this.bindMcp(agent, readOnly || verify, ticketId, child, workflow?.mcp), agent.ctx.tools.guard(execution => {
       const denial = this.denyMcp(agent, execution)
       if (denial) return denial
       if (managementTool(execution.name)) return 'Only the project main agent can manage workflows and query issues or the skill library'
-      if (workflow && execution.name.startsWith('orchestrator_') && !['orchestrator_read', 'orchestrator_report'].includes(execution.name))
+      if (workflow?.scoped && ![...inspect,'orchestrator_read','orchestrator_report','orchestrator_write'].includes(execution.name))
+        return 'Restricted workflow write scope'
+      if (workflow && execution.name.startsWith('orchestrator_') && !['orchestrator_read', 'orchestrator_report', 'orchestrator_write'].includes(execution.name))
         return 'Workflow tickets only read stage resources and report results'
-      if (readOnly && !this.isMcp(execution.name) && ![...tools, 'orchestrator_read', 'orchestrator_report', 'orchestrator_ack', 'orchestrator_trigger_handback'].includes(execution.name))
+      if ((readOnly || verify) && !this.isMcp(execution.name) && ![...tools, 'orchestrator_read', 'orchestrator_report', 'orchestrator_ack', 'orchestrator_trigger_handback'].includes(execution.name))
         return 'Read-only execution'
       if (this.host.projectRoot && executionRoot && (this.directory.host(agent.session) ||
           !sameDirectory(this.directory.get(agent.session), executionRoot.directory)))
@@ -399,7 +419,7 @@ export class Sessions {
     }
     const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
     if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    const binding: SessionBinding = { disposers: [], subagent: true }
+    const binding: SessionBinding = { disposers: [], subagent: true, workflow:this.workflowFor(this.host.store.tickets.get(ticketId)) }
     this.bindings.set(agent, binding)
     binding.disposers.push(...this.workOnly(agent, ticketId, this.workflowFor(this.host.store.tickets.get(ticketId)), true))
   }
@@ -412,12 +432,10 @@ export class Sessions {
       const disposers = binding.workflow.skills.map(({ name, content }) => scope.skills.register({
         name: SKILL_PREFIX + name, description: content.replace(/\s+/g, ' ').slice(0, 160), content, source: 'runtime',
       }))
-      binding.skills = { revision: binding.workflow.promptRevision, stageRevision: -1, dispose: () => disposers.forEach(dispose => dispose()) }
+      binding.skills = { revision: binding.workflow.promptRevision, dispose: () => disposers.forEach(dispose => dispose()) }
       return
     }
-    const registry = this.host.prompts.stages
-    const stages = registry.current()
-    if (previous?.revision === version.revision && previous.stageRevision === stages.revision) return
+    if (previous?.revision === version.revision) return
     previous?.dispose()
     const disposers: (() => void)[] = []
     for (const [name, content] of this.host.prompts.skills(version.config)) {
@@ -427,11 +445,12 @@ export class Sessions {
       disposers.push(scope.skills.register({ name: `${SKILL_PREFIX}${name}`, description, content, source: 'runtime',
         ...(bundled ? { resourceBase: { kind: 'directory' as const, path: dirname(bundled.path) } } : {}) }))
     }
-    for (const entry of registry.resolve(stages, Object.keys(version.config.skills))) {
+    for (const entry of this.host.prompts.workflowSkills(version.config)) {
+      if (Object.hasOwn(version.config.skills, entry.name)) continue
       const description = entry.content.replace(/\s+/g, ' ').slice(0, 160)
       disposers.push(scope.skills.register({ name: SKILL_PREFIX + entry.name, description, content: entry.content, source: 'runtime' }))
     }
-    binding.skills = { revision: version.revision, stageRevision: stages.revision, dispose: () => { disposers.forEach(dispose => dispose()) } }
+    binding.skills = { revision: version.revision, dispose: () => { disposers.forEach(dispose => dispose()) } }
   }
   /** Return the current prompt version, updating the agent's skills and recording the revision in Store when bound to a model request. */
   private promptFor(agent: Agent, bind: boolean): PromptVersion {

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { usePoll } from './api.ts'
 import { Button } from './controls.tsx'
+import { RoundStatus } from './run-settings.tsx'
+import { RunTimeline } from './workflows.tsx'
 import { AgentStatus } from './issues.tsx'
 import { usePanel } from './provider.tsx'
 
@@ -12,14 +14,11 @@ function Snapshot({ issue, run }: { issue: number; run: string }) {
   return <div className="dt-section">
     <div className="wb-bar">
       <small>{run}</small>
-      <Button variant="outline" onClick={() => navigate({ page: 'issues', id })}>Issue {data.run.issue.external?.key ?? data.run.issue.jira?.key ?? '#' + id} ↗</Button>
+      <Button variant="outline" onClick={() => navigate({ page: 'issues', id })}>Issue {data.run.issue.external?.key ?? '#' + id} ↗</Button>
     </div>
     {error && <p className="dt-error">{error.message}</p>}
-    {data.run.nodes.map(node => <div className="dt-stage-line" key={node.id}>
-      <strong>{node.title || node.id}</strong><span className="dt-hint">{node.role} · {t(`workflow.${node.state}`)}</span>
-      {node.dependsOn.length > 0 && <small>← {node.dependsOn.join(', ')}</small>}
-      {node.attempts.map(a => <Button key={a.ticket} onClick={() => navigate({ page: 'execution', id: a.ticket })}>{a.ticket} ↗</Button>)}
-    </div>)}
+    {data.run.schedule && <RoundStatus s={data.run.schedule} zh={t('lang')==='zh'}/>}
+    <RunTimeline run={data.run} />
   </div>
 }
 
@@ -35,7 +34,7 @@ export function RecentRuns({ active = false }: { active?: boolean }) {
     {data?.items.map(row => <div key={row.id} className="dt-section">
       <button className="dt-issue-line" type="button" aria-expanded={active ? undefined : selected === row.id}
         onClick={() => active ? navigate({ page: 'issues', id: String(row.issue) }) : show(selected === row.id ? '' : row.id)}>
-        <span className="wb-truncate" title={row.title}>{row.externalKey ?? '#' + row.issue} {row.title} · {row.name}</span>
+        <span className="wb-truncate" title={row.title}>{row.externalKey ?? '#' + row.issue} {row.title} · {row.name}{row.round && ' · '+row.mode+' #'+row.round}</span>
         <AgentStatus agent={row.state} zh={zh} />
         <span title={new Date(row.updated).toLocaleString()}>{row.done} / {row.total}</span>
       </button>

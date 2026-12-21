@@ -1,8 +1,11 @@
 /** Versioned resource catalogs shared within a deployment, with per-project shadowing. */
+import { prepareRound } from './rounds.ts'
+import { runPolicy } from '../workflow.ts'
+import { isSequential } from '../workflow-steps.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { builtins, compile, lookup, parseResources, referenceOf, simulate, type Compiled, type ResourceVersion } from '../workflow-template.ts'
+import { builtins, compile, parseResources, referenceOf, simulate, type Compiled, type ResourceVersion } from '../workflow-template.ts'
 import type { LockedSkill, SkillManagerService } from '../../packages/dsh-skill-manager/src/types.ts'
 import { sameDirectory } from '../infra/environment.ts'
 import { IssueConflict } from './issues.ts'
@@ -10,7 +13,7 @@ import { IssueConflict } from './issues.ts'
 const operation = z.strictObject({
   kind: z.enum(['validate', 'simulate', 'publish']), generation: z.string().max(80),
   scope: z.enum(['global', 'project']), source: z.string().max(240000),
-  reference: z.string().max(100).optional(), samples: z.record(z.string(), z.unknown()).optional(),
+  reference: z.string().max(100).optional(), policy: runPolicy.optional(), samples: z.record(z.string(), z.unknown()).optional(),
 })
 export type LibraryRequest = z.infer<typeof operation>
 type Space = 'global' | 'project'
@@ -52,10 +55,12 @@ const latest = (resources: ResourceVersion[]) => {
 export class TemplateLibrary {
   constructor(private readonly project: DatabaseSync, private readonly global: DatabaseSync,
     private readonly repository: string, private readonly manager: () => SkillManagerService | undefined,
-    private readonly stageGeneration: () => number = () => 0) {
+    private readonly promptGeneration: () => number = () => 0,
+    private readonly mcp: () => { key: string; access: 'read' | 'write' }[] = () => []) {
     for (const db of new Set([project, global])) db.exec(`CREATE TABLE IF NOT EXISTS workflow_resource(
       scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY(scope,kind,id,revision))`)
+    project.exec('CREATE TABLE IF NOT EXISTS workflow_preference(id INTEGER PRIMARY KEY CHECK(id=1), reference TEXT NOT NULL)')
     project.exec(`CREATE TABLE IF NOT EXISTS workflow_draft(
       id TEXT PRIMARY KEY, revision INTEGER NOT NULL, scope TEXT NOT NULL, generation TEXT NOT NULL,
       source TEXT NOT NULL, updated TEXT NOT NULL, resources TEXT NOT NULL)`)
@@ -105,9 +110,10 @@ export class TemplateLibrary {
     const collections = service && workspace ? service.queryCollections(workspace) : []
     return { service, workspace, skills, collections }
   }
+  workflowTools() { return this.mcp() }
   generation() {
     const count = (db: DatabaseSync, scope: Space) => db.prepare('SELECT max(rowid) AS n FROM workflow_resource WHERE scope=?').get(scope)!.n ?? 0
-    return [count(this.global, 'global'), count(this.project, 'project'), this.manager()?.list().generation ?? -1, this.stageGeneration()].join('.')
+    return [count(this.global, 'global'), count(this.project, 'project'), this.manager()?.list().generation ?? -1, this.promptGeneration()].join('.')
   }
   private rows() { return [...history(this.project, 'project'), ...history(this.global, 'global'), ...builtins] }
   resources(includeHistory = false) {
@@ -121,24 +127,40 @@ export class TemplateLibrary {
       const template = referenceOf(v)
       try {
         const plan = compile(rows, template)
-        const skills = plan.roles.flatMap(role => role.managed.map(b => b.skill))
-        const collections = [...plan.roles.flatMap(role => role.collections), ...plan.nodes.flatMap(node => node.moduleCollections ?? [])]
+        const skills = [...plan.roles.flatMap(role => role.managed.map(b => b.skill)), ...plan.nodes.flatMap(n => n.skillNames ?? [])]
+        const collections = [...plan.roles.flatMap(role => role.collections), ...plan.nodes.flatMap(node => node.stepCollections ?? [])]
         return { template, skills: [...new Set(skills)], collections: [...new Set(collections)] }
       } catch { return { template, skills: [], collections: [], unresolved: true } }
     })
   }
+  private preference() {
+    return String(this.project.prepare('SELECT reference FROM workflow_preference WHERE id=1').get()?.reference ?? '')
+  }
+  setDefault(reference: string, expected: string, generation: string) {
+    this.check(generation)
+    const options = this.options()
+    if (expected !== options.defaultReference) throw new IssueConflict('Project default changed. Refresh before continuing.')
+    if (reference && !options.templates.some(t => t.reference === reference)) throw new TemplateError('Choose a published workflow')
+    this.project.prepare('INSERT OR REPLACE INTO workflow_preference VALUES(1,?)').run(reference.split('@')[0]!)
+    return this.options()
+  }
   options() {
-    return { generation: this.generation(), templates: this.resources().flatMap(v => v.resource.kind === 'Workflow'
-      ? [{ reference: referenceOf(v), name: v.resource.name ?? v.resource.id, scope: v.scope }] : []) }
+    const preferred = this.preference()
+    const templates = this.resources().flatMap(v => v.resource.kind === 'Workflow'
+      ? [{ reference: referenceOf(v), name: v.resource.name ?? v.resource.id, scope: v.scope,
+          description:v.resource.description, steps: !v.resource.extends && !v.resource.patches.length && v.resource.steps && isSequential(v.resource.steps)
+            ? v.resource.steps.map(s => ({ id:s.id, title:s.title, type:s.type, role:'role' in s?s.role:undefined, output:s.type==='agent'?s.output:undefined })) : undefined }] : [])
+    const defaultReference = templates.find(t => t.reference.split('@')[0] === preferred)?.reference ?? preferred
+    return { generation: this.generation(), templates, defaultReference }
   }
   view() {
     const { workspace, skills, collections } = this.skills()
-    return { ...this.options(), resources: this.rows(), connected: !!workspace, skills, collections }
+    return { ...this.options(), resources: this.rows(), connected: !!workspace, skills, collections, mcp: this.mcp() }
   }
   check(generation: string) {
     if (this.generation() !== generation) throw new IssueConflict('Templates or skills changed. Refresh before continuing.')
   }
-  /** Cache immutable package checks for this generation only, including repeated nested modules. */
+  /** Cache immutable package checks for this generation only. */
   private resolver(scope: Space) {
     const { service, workspace, skills, collections } = this.skills()
     const cache = new Map<string, LockedSkill>()
@@ -185,14 +207,24 @@ export class TemplateLibrary {
         role.locked = mergeSkills(direct, await expand(role.collections))
       }
     }
-    async function resolve(plan: Compiled) {
+    const resolve = async (plan: Compiled) => {
       await roles(plan.roles, plan.warnings)
       for (const node of plan.nodes) {
-        if (!node.moduleCollections) continue
-        node.moduleLocked = await expand(node.moduleCollections)
+        if (node.mcp?.length) {
+          const available = new Set(this.mcp().map(t => t.key))
+          for (const key of node.mcp) if (!available.has(key)) plan.warnings.push(node.title + ' · MCP unavailable: ' + key)
+        }
+        if (!node.stepCollections && !node.skillNames) continue
+        const direct: LockedSkill[] = []
+        for (const name of node.skillNames ?? []) {
+          const skill = await lock(name)
+          if (!skill) throw new TemplateError('Missing or disabled skill: ' + node.id + ' / ' + name)
+          direct.push(skill)
+        }
+        node.stepLocked = mergeSkills(direct, await expand(node.stepCollections ?? []))
         // Check every allowed dynamic role now, before a graph can enter the approval queue.
         for (const id of [node.role, ...node.graph?.allowRoles ?? []])
-          mergeSkills(plan.roles.find(r => r.id === id)?.locked, node.moduleLocked)
+          mergeSkills(plan.roles.find(r => r.id === id)?.locked, node.stepLocked)
       }
       return plan
     }
@@ -209,7 +241,7 @@ export class TemplateLibrary {
   async process(raw: unknown) {
     try { return await this.apply(operation.parse(raw)) } catch (error) { throw rejection(error) }
   }
-  private async apply({ kind, source, scope, generation, reference, samples }: LibraryRequest, beforePublish?: () => void) {
+  private async apply({ kind, source, scope, generation, reference, samples, policy }: LibraryRequest, beforePublish?: () => void) {
     this.check(generation)
     const rows = this.rows().filter(v => scope === 'project' || v.scope !== 'project')
     const additions = source.trim() ? parseResources(source).map(resource => {
@@ -223,25 +255,13 @@ export class TemplateLibrary {
     const resolver = this.resolver(scope)
     const plans: Compiled[] = []
     for (const target of targets) plans.push(await resolver.resolve(compile(pending, target)))
+    if (policy) {
+      if (kind !== 'simulate') throw new TemplateError('Run policy belongs only to simulations and launches')
+      for (const plan of plans) prepareRound(plan,policy,this.workflowTools())
+    }
     const warnings: string[] = []
     const standalone = additions.filter(v => !plans.some(plan => plan.sources.includes(v.resource.kind + ' ' + referenceOf(v))))
     for (const { resource } of standalone) if (resource.kind === 'Role') await resolver.roles([resource], warnings)
-    // Validate module references, cycles and typed imports even when publishing a standalone module.
-    for (const { resource, ...version } of standalone) if (resource.kind === 'Module') {
-      const params = Object.entries(resource.inputs)
-      const fixtures = params.map(([key, output], i) => {
-        const contract = output.endsWith('.v1') ? undefined : lookup(pending, 'Contract', output).resource
-        const write = (contract?.kind === 'Contract' ? contract.base : output) === 'code.v1'
-        return { id: 'input-' + i, title: key, type: 'agent', output, role: write ? 'developer' : 'architect',
-          writes: write ? ['*'] : [], acceptance: ['Validate module input'] }
-      })
-      const [probe] = parseResources(JSON.stringify({ kind: 'Workflow', apiVersion: 2, id: 'validate-module',
-        steps: [...fixtures, { type: 'module', id: 'probe', uses: referenceOf({ ...version, resource }),
-          input: Object.fromEntries(params.map(([key, contract], i) => [key, { from: 'input-' + i, contract }])) }] }))
-      const compiled = compile([{ resource: probe!, scope: 'project', revision: 1 }, ...pending], 'project:validate-module@1')
-      await resolver.resolve(compiled)
-      warnings.push(...compiled.warnings)
-    }
     if (kind === 'simulate' && !plans.length) throw new TemplateError('Simulation requires a workflow')
     this.check(generation)
     if (kind === 'publish') {

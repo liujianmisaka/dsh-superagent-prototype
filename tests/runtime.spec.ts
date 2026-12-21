@@ -227,22 +227,20 @@ beforeEach(async () => {
 })
 afterEach(async () => { expect(controller.prompt).not.toHaveBeenCalled(); await runtime?.stop(); vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }) })
 
-it('refreshes project skills on main and worker model requests independently of legacy prompt revisions', async () => {
+it('refreshes team skills and keeps bundled skills available on main and worker requests', async () => {
   const { sessionId } = await acceptedTicket()
-  const name = 'dsh-superagent-stage-review'
-  const registry = runtime.prompts.stages
-  const original = registeredSkills.get(runtime.masterId)!.get(name)
-  expect(original).toContain('Review the actual diff')
-  registry.save({ baseRevision: 0, overrides: { review: { mode: 'replace', content: 'Local review' } } })
+  const config = runtime.prompts.current().config
+  runtime.prompts.save({...config,skills:{...config.skills,local:'Local review'}},0,'panel')
   for (const id of [runtime.masterId, sessionId]) {
-    expect(registeredSkills.get(id)!.get(name)).toBe(original)
+    expect(registeredSkills.get(id)!.has('dsh-superagent-local')).toBe(false)
     sections.get(id)!.text({ signal: new AbortController().signal })
-    expect(registeredSkills.get(id)!.get(name)).toBe('Local review')
+    expect(registeredSkills.get(id)!.get('dsh-superagent-local')).toContain('Local review')
+    expect(registeredSkills.get(id)!.get('dsh-superagent-workflow-review')).toContain('Review the actual diff')
     expect(registeredSkills.get(id)!.has('dsh-superagent-github')).toBe(true)
   }
-  registry.save({ baseRevision: 1, overrides: {} })
+  runtime.prompts.save(config,1,'panel')
   sections.get(sessionId)!.text({ signal: new AbortController().signal })
-  expect(registeredSkills.get(sessionId)!.get(name)).toBe(original)
+  expect(registeredSkills.get(sessionId)!.has('dsh-superagent-local')).toBe(false)
 })
 
 it('relays an explicit member mention as a candidate and creates the ticket, acknowledgement, subscription and worker on accept', async () => {

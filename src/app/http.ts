@@ -4,7 +4,6 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isLanAddress } from '../lan.ts'
 import type { ProjectContext } from './projects.ts'
-import { StageConflict, StageError } from './stages.ts'
 import { TemplateError } from './template-library.ts'
 import type { Workflows } from './workflows.ts'
 import { IssueConflict, type LocalIssues } from './issues.ts'
@@ -44,7 +43,7 @@ export interface HttpHost {
   /** Feishu message links resolved since startup, used by search to match AppLink URLs. */
   readonly sourceLinks: Pick<TextCache, 'entries'>
   readonly sources: SourceRegistry
-  readonly prompts: Pick<Prompts, 'stages' | 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
+  readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery'>
   readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
   readonly engine: EngineForPeople
@@ -98,10 +97,10 @@ function failure(error: unknown): [number, Record<string, unknown>] {
     return [400, { error: `Invalid settings: ${issues.map(issue => issue.path).join(', ')}`, issues }]
   }
   if (error instanceof SetupError) return [400, { error: error.message, setup: error.problem }]
-  if (error instanceof TemplateError || error instanceof ProjectError || error instanceof StageError) return [400, { error: error.message }]
+  if (error instanceof TemplateError || error instanceof ProjectError) return [400, { error: error.message }]
   if (error instanceof RouteError) return [error.status, { error: error.message }]
   if (error instanceof UserError) return [error.missing ? 404 : 400, { error: error.message, code: error.code, values: error.values }]
-  if (error instanceof StageConflict || error instanceof IssueConflict || error instanceof SettingsConflict || error instanceof PromptConflict) return [409, { error: error.message }]
+  if (error instanceof IssueConflict || error instanceof SettingsConflict || error instanceof PromptConflict) return [409, { error: error.message }]
   return [500, { error: error instanceof Error ? error.message : String(error) }]
 }
 
@@ -198,6 +197,11 @@ function routes(runtime: HttpHost): Routes {
     'POST projects': async ({ body }) => projects().add(await body()),
     'PUT projects/limit': async ({ body }) => projects().setLimit(await body()),
     'GET workflow-runs': ({ query }) => workflows().recent(query.active === 'yes', offset.parse(query.offset)),
+    'PUT workflows/default': async ({ body }) => {
+      const { reference, expected, generation } = z.strictObject({ reference: z.string().max(100), expected: z.string().max(100),
+        generation: z.string().max(80) }).parse(await body(2048))
+      return workflows().library.setDefault(reference, expected, generation)
+    },
     'GET workflows': () => workflows().library.view(),
     'GET workflows/drafts': () => workflows().library.drafts(),
     'GET workflows/drafts/:id': ({ params }) => workflows().library.draft(z.string().uuid().parse(params.id)),
@@ -288,12 +292,6 @@ function routes(runtime: HttpHost): Routes {
     'POST policy-sync/:id': async ({ params }) => ({ policy: await runtime.settings.sync(params.id) }),
     'POST setup/check': () => { runtime.checkSetup(); return { restarting: true } },
     'GET models': () => runtime.models(),
-    'GET workflows/stages': ({ query }) => runtime.prompts.stages.view(Object.keys(runtime.prompts.current().config.skills),
-      count.optional().parse(query.revision)),
-    'PUT workflows/stages': async input => {
-      runtime.prompts.stages.save(await promptBody(input))
-      return runtime.prompts.stages.view(Object.keys(runtime.prompts.current().config.skills))
-    },
     'GET prompts': ({ query }) => { const { revision, offset } = PromptsQuery.parse(query); return promptsView(runtime, revision, offset) },
     'PUT prompts': async input => {
       const request = z.object({ config: z.unknown(), baseRevision: z.number().int().nonnegative() }).parse(await promptBody(input))

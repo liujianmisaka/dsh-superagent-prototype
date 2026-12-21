@@ -28,7 +28,7 @@ const action = z.discriminatedUnion('kind', [
 ])
 const request = z.object({ requestId: z.string().min(1).max(100), action })
 export type IssueRequest = z.infer<typeof request>
-type AgentState = 'none' | 'pending' | 'planning' | 'approval' | 'running' | 'queued' | 'paused' | 'completed'
+type AgentState = 'none' | 'pending' | 'approval' | 'running' | 'queued' | 'paused' | 'completed'
   | 'failed' | 'blocked' | 'attention' | 'cancelled' | 'waiting' | 'ended'
 export interface Issue extends ProviderMetadata { id: number; title: string; body: string; state: 'open' | 'closed'; revision: number; updated: string }
 interface Message { id: string; author: string; text: string; at: string; kind: string; triggerId: string | null }
@@ -108,7 +108,7 @@ export class LocalIssues {
       if (run.paused) return 'paused'
       if (run.state === 'approval') return 'approval'
       if (run.blocked) return 'blocked'
-      return run.state === 'planning' ? 'planning' : 'running'
+      return 'running'
     }
     const threads = [this.store.threads.get('local:' + id), this.provider.githubThreads ? this.store.threads.get('github:' + id) : undefined]
     if (threads.some(thread => thread?.evaluating || thread?.pending.length)) return 'pending'

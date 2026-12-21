@@ -9,13 +9,15 @@ export interface Job {
   project: string
   ticket?: string
   cwd?: string
+  mcp?: string[]
   child: boolean
   readOnly: boolean
   active(): boolean
 }
 type Call = Pick<ToolExecution,'name'|'arguments'|'definition'>
 type Source = { server: Service; policy: Policy; instance?: Instance }
-function allowed(job: Job, policy: Policy, name: string) {
+function allowed(job: Job, policy: Policy, name: string, server: Service) {
+  if (job.mcp && !job.mcp.includes(server.name + '/' + name)) return false
   const access = policy.tools[name]
   return access === 'read' || (access === 'write' && !!job.ticket && !job.readOnly)
 }
@@ -43,18 +45,18 @@ class Binding {
       const {server,policy} = source
       for (const [name,def] of available(source) ?? []) {
         if (def === server.loader) {
-          const names = [...server.raw].filter(([key]) => allowed(this.job,policy,key)).map(([,raw])=>raw)
+          const names = [...server.raw].filter(([key]) => allowed(this.job,policy,key,server)).map(([,raw])=>raw)
           if (!names.length) continue
           const description = 'Load authorized tools from ' + server.name + ': ' + JSON.stringify(names)
           const prev = this.aliases.get(name)
           if (prev?.execute !== def.execute || prev.description !== description)
             this.aliases.set(name,{...def,guidance:undefined,description})
           result.set(name,this.aliases.get(name)!)
-        } else if (allowed(this.job,policy,name)) {
+        } else if (allowed(this.job,policy,name,server)) {
           if (!resources.includes(name)) result.set(name,def)
           else {
             if (result.has(name)) continue
-            const servers = [...this.sources.values()].filter(s=>allowed(this.job,s.policy,name) &&
+            const servers = [...this.sources.values()].filter(s=>allowed(this.job,s.policy,name,s.server) &&
               available(s)?.has(name)).map(s=>s.server.name)
             const description = def.description + ' Authorized servers: ' + JSON.stringify(servers)
             if (this.aliases.get(name)?.description !== description) this.aliases.set(name,{...def,description,execute: async (args,exec) => {
@@ -85,9 +87,9 @@ class Binding {
     if (loader && call.name === loader.name) {
       if (!visible || !Array.isArray(args?.tools) || !args.tools.length ||
         !args.tools.every(t=>typeof t === 'string' && server.raw.get(publicName(server.name,t)) === t &&
-          allowed(this.job,policy,publicName(server.name,t)))) return
+          allowed(this.job,policy,publicName(server.name,t),server))) return
     } else {
-      if (!allowed(this.job,policy,call.name)) return
+      if (!allowed(this.job,policy,call.name,server)) return
       // An on-demand server registers loaded tools in the Agent's own scope.
       if (!available(source)?.has(call.name) && !(loader && server.raw.has(call.name) && call.definition)) return
     }
@@ -101,6 +103,13 @@ export class Broker extends Catalog {
   instances = new Map<string,Instance>()
   private retiring = new Set<Promise<void>>()
   constructor(file: string, private host?: Context) { super(file) }
+  workflowTools(project: string) {
+    return [...this.services.values()].flatMap(s => {
+      const p = s.policy(project)
+      if (!p.enabled || s.owner && s.owner !== project) return []
+      return Object.entries(p.tools).map(([name, access]) => ({ key: s.name + '/' + name, access }))
+    })
+  }
   registerWorkspace(workspace: Workspace) {
     this.workspaces.set(workspace.id,workspace)
     this.sync()
@@ -147,7 +156,7 @@ export class Broker extends Catalog {
         if (this.restarting.has(server) || server.owner && server.owner !== job.project) continue
         const policy = server.policy(job.project)
         if (!policy.enabled || !job.ticket && !policy.master || job.child && !policy.children ||
-            !Object.keys(policy.tools).some(name=>allowed(job,policy,name))) continue
+            !Object.keys(policy.tools).some(name=>allowed(job,policy,name,server))) continue
         const source: Source = {server,policy}
         if (server.config) {
           const native = this.services.get('native:'+server.name)

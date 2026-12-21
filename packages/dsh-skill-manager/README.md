@@ -21,7 +21,7 @@ pnpm exec dsh plugin --profile my-web add "link:$PWD/packages/dsh-skill-manager"
 pnpm exec dsh plugin --profile my-web remove dsh-skill-manager
 ```
 
-Restart Harness after changing packages. Removing this plugin leaves its data on disk. The native filesystem providers can then expose source skills again. Without the plugin, SuperAgent can use built-in stage skills and project guidance. Managed skills and collections require the plugin to be loaded.
+Restart Harness after changing packages. Removing this plugin leaves its data on disk. The native filesystem providers can then expose source skills again. Without the plugin, SuperAgent can use packaged skills and role instructions. Managed skills and collections require the plugin to be loaded.
 
 ## Use
 

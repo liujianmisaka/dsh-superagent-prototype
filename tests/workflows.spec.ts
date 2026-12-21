@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { defaultTemplate, overlaps, planSchema, templateSchema, type Task } from '../src/workflow.ts'
+import { defaultRoles, overlaps, planSchema, workflowAction, type Task } from '../src/workflow.ts'
 import { SkillLibrary } from '../packages/dsh-skill-manager/src/library.ts'
 import { KV } from '../src/kv.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
@@ -31,8 +31,18 @@ async function change(body: object) {
   await host.runtime.idle()
 }
 const control = (kind: string, props = {}) => change({ kind, runId: view().id, revision: view().revision, ...props })
-const start = (auto = false) => ({ kind: 'start', requestId: randomUUID(), auto, templateId: 'feature', issueRevision: 1, revision: 0 })
-const code = (id: string, file: string): Task => ({ ...defaultTemplate.tasks[1]!, id, title: id, writes: [file], dependsOn: [] })
+const start = (reference = 'builtin:standard-feature@1') => ({ kind:'launch', requestId:randomUUID(), reference,
+  generation:host.runtime.workflows!.library.generation(), issueRevision:1 })
+const code = (id: string, file: string): Task => ({ id, title:id, role:'developer', contract:'code.v1', writes:[file],
+  dependsOn:[], acceptance:['Implement and test'] })
+const review: Task = { id:'review', title:'Review', role:'reviewer', contract:'review.v1', writes:[], dependsOn:[], acceptance:['Check changes'] }
+async function publish(tasks: Task[], parallelism=3) {
+  const library = host.runtime.workflows!.library
+  const source = JSON.stringify({apiVersion:2,kind:'Workflow',id:'project',parallelism,
+    steps: tasks.map(({contract,acceptance,...task})=>({...task,instructions:acceptance.join("\n"),type:'agent',output:contract}))})
+  await library.process({kind:'publish',generation:library.generation(),scope:'project',source})
+  return start('project:project@1')
+}
 const output = { summary: 'implemented', checks: ['passed'] }
 
 beforeEach(async () => {
@@ -81,58 +91,63 @@ it('validates graph, permissions, paths, uniqueness and conservative overlapping
   const task = code('a', 'src')
   for (const invalid of [{ id: 'planner' }, { role: 'architect' }, { role: 'unknown' }, { dependsOn: ['a'] }, { dependsOn: ['b'] },
     { writes: ['../src'] }, { writes: ['C:/abc'] }, { writes: ['.GIT/config'] }, { writes: [] }, { contract: 'review.v1' }])
-    expect(planSchema(defaultTemplate).safeParse({ tasks: [{ ...task, ...invalid }] }).success).toBe(false)
-  expect(templateSchema.safeParse({ ...defaultTemplate, planner: 'developer' }).success).toBe(false)
-  expect(planSchema(defaultTemplate).safeParse({ tasks: [task, task] }).success).toBe(false)
+    expect(planSchema(defaultRoles).safeParse({ tasks: [{ ...task, ...invalid }] }).success).toBe(false)
+  expect(workflowAction.safeParse({kind:'start',requestId:randomUUID(),auto:true,templateId:'feature',issueRevision:1,revision:0}).success).toBe(false)
+  expect(workflowAction.safeParse({kind:'save',revision:0,template:{apiVersion:1}}).success).toBe(false)
+  expect(planSchema(defaultRoles).safeParse({ tasks: [task, task] }).success).toBe(false)
   expect(overlaps(['src'], ['SRC/a'])).toBe(true)
   expect(overlaps(['src'], ['src2'])).toBe(false)
   expect(overlaps(['*'], ['src'])).toBe(true)
 })
 
-it('plans, gates, fans out, integrates both commits for review and leaves the operator checkout untouched', async () => {
-  const action = { ...start(true), instruction: 'Preserve the old file' }
+it('plans, fans out, integrates both commits for review and leaves the operator checkout untouched', async () => {
+  const library = host.runtime.workflows!.library
+  const source = JSON.stringify({apiVersion:2,kind:'Workflow',id:'plan',parallelism:3,steps:[
+    {type:'task-graph',id:'plan',role:'architect',allowRoles:['developer','reviewer'],writes:['*'],instructions:'Propose tasks'}]})
+  await library.process({kind:'publish',generation:library.generation(),scope:'project',source})
+  const action = { ...start('project:plan@1'), instruction: 'Preserve the old file' }
   await change(action)
   await change(action)
-  expect(view().nodes).toMatchObject([{ state: 'running', id: 'planner' }])
-  expect(host.candidates()).toHaveLength(0)
-  const planner = ticket('planner')
-  expect(host.runtime.store.get(KV.workflows.binding(planner))?.input.instruction).toBe(action.instruction)
-  await expect(report('planner', { tasks: [code('a', '../bad')] })).rejects.toThrow()
-  expect(host.runtime.store.tickets.get(planner)?.ended).toBeUndefined()
-  const tasks = [code('a', 'a.txt'), code('b', 'b.txt'), { ...defaultTemplate.tasks[2]!, dependsOn: ['a', 'b'] }]
-  await report('planner', { tasks })
   expect(view().state).toBe('approval')
-  expect(view().nodes).toHaveLength(1)
-  await control('approve', { tasks })
+  await control('confirm')
+  expect(view().nodes).toMatchObject([{state:'running',id:'plan'}])
+  expect(host.candidates()).toHaveLength(0)
+  const planner = ticket('plan')
+  expect(host.runtime.store.get(KV.workflows.binding(planner))?.input.instruction).toBe(action.instruction)
+  await expect(report('plan', { tasks: [code('a', '../bad')] })).rejects.toThrow()
+  expect(host.runtime.store.tickets.get(planner)?.ended).toBeUndefined()
+  const tasks = [code('a', 'a.txt'), code('b', 'b.txt'), { ...review, dependsOn: ['a', 'b'] }]
+  await report('plan', { tasks })
+  expect(view().state).toBe('running')
   expect(view().nodes.map(n => n.state)).toEqual(['done', 'running', 'running', 'queued'])
-  expect(host.runtime.store.get(KV.workflows.binding(ticket('a')))?.input.instruction).toBe(action.instruction)
-  expect(host.runtime.store.get(KV.workflows.binding(ticket('a')))?.skills.map(s => s.stage)).toEqual(['implementation', 'testing'])
+  expect(host.runtime.store.get(KV.workflows.binding(ticket('plan--a')))?.input.instruction).toBe(action.instruction)
+  expect(host.runtime.store.get(KV.workflows.binding(ticket('plan--a')))?.skills.map(s => s.id)).toEqual(['implementation', 'testing'])
   writeFileSync(join(root, 'base'), 'staged operator change')
   git(root, 'add', 'base')
   const index = git(root, 'write-tree')
-  commit(directory('a'), 'a.txt')
-  commit(directory('b'), 'b.txt')
-  await expect(report('a', { summary: 'missing checks' })).rejects.toThrow()
-  await report('a', output)
+  commit(directory('plan--a'), 'a.txt')
+  commit(directory('plan--b'), 'b.txt')
+  await expect(report('plan--a', { summary: 'missing checks' })).rejects.toThrow()
+  await report('plan--a', output)
   expect(view().nodes.at(-1)?.state).toBe('queued')
-  await report('b', output)
+  await report('plan--b', output)
   expect(view().nodes.at(-1)?.state).toBe('running')
-  expect(git(directory('review'), 'ls-files')).toBe('a.txt\nb.txt\nbase')
-  const read = (name: string) => host.runTool('worker-' + ticket('review'), 'orchestrator_read', { resource: 'ticket/' + ticket('review') + '/' + name })
+  expect(git(directory('plan--review'), 'ls-files')).toBe('a.txt\nb.txt\nbase')
+  const read = (name: string) => host.runTool('worker-' + ticket('plan--review'), 'orchestrator_read', { resource: 'ticket/' + ticket('plan--review') + '/' + name })
   expect(JSON.stringify(await read('workflow'))).toContain('implemented')
   expect(JSON.stringify(await read('changes'))).toContain('+a.txt')
-  await report('review', { summary: 'ok', verdict: 'approve', findings: [] })
+  await report('plan--review', { summary: 'ok', verdict: 'approve', findings: [] })
   expect(view().state).toBe('completed')
   expect(git(root, 'rev-parse', 'HEAD')).toBe(view().base)
-  expect(git(root, 'rev-parse', 'refs/superagent/runs/' + view().id + '/b-1')).toBe(view().integrated)
+  expect(git(root, 'rev-parse', 'refs/superagent/runs/' + view().id + '/plan--b-1')).toBe(view().integrated)
   expect(git(root, 'write-tree')).toBe(index)
   expect(git(root, 'status', '--porcelain')).toBe('M  base')
 }, 60000)
 
 it('resumes a durable run, serializes overlaps, retains attempts and rejects stale controls', async () => {
-  await change(start())
+  await change(await publish([code('a','src'),code('b','src/b')]))
   const stale = { runId: view().id, revision: view().revision, kind: 'cancel' }
-  await control('approve', { tasks: [code('a', 'src'), code('b', 'src/b')] })
+  await control('confirm')
   expect(view().nodes.map(n => n.state)).toEqual(['running', 'queued'])
   expect((await post(stale)).status).toBe(409)
   const { runtime } = host
@@ -154,8 +169,8 @@ it('resumes a durable run, serializes overlaps, retains attempts and rejects sta
 }, 60000)
 
 it('reopens SQLite and recovers a pending delivery exactly once across a runtime restart', async () => {
-  await change(start())
-  await control('approve', { tasks: [code('first', 'file')] })
+  await change(await publish([code('first','file')]))
+  await control('confirm')
   const original = ticket('first')
   await control('pause')
   commit(directory('first'), 'file')
@@ -175,19 +190,15 @@ it('reopens SQLite and recovers a pending delivery exactly once across a runtime
 }, 60000)
 
 it('freezes project templates and role skills, gates dispatch and blocks rejected reviews', async () => {
-  const template = { ...defaultTemplate, id: 'project', parallelism: 1 }
-  const custom = { kind: 'save', revision: 0, template }
-  await change(custom)
-  expect((await post(custom)).status).toBe(409)
   const { prompts, store } = host.runtime
-  const skill = (baseRevision: number, content: string) => prompts.stages.save({ baseRevision, overrides: { review: { mode: 'replace', content } } })
-  skill(0, 'first review')
-  await change({ ...start(), templateId: 'project', revision: 1 })
-  skill(1, 'another review')
-  await change({ ...custom, revision: 1, template: { ...template, parallelism: 4 } })
-  const review = { ...template.tasks[2]!, dependsOn: [] }
+  const tasks = [review, {...review,id:'other'}]
+  const request = await publish(tasks,1)
+  await change(request)
+  const original = prompts.current().config
+  prompts.save({...original,skills:{'workflow-review':'Unrelated team skill'}},0,'panel')
+  await publish(tasks,4)
   store.saveSettings({ ...store.settings(), paused: true })
-  await control('approve', { tasks: [review, { ...review, id: 'other' }] })
+  await control('confirm')
   expect(view().nodes.map(n => n.state)).toEqual(['queued', 'queued'])
   store.saveSettings({ ...store.settings(), paused: false })
   await host.runtime.pump()
@@ -197,7 +208,7 @@ it('freezes project templates and role skills, gates dispatch and blocks rejecte
   const { ctx } = host.agents.get(worker)! as unknown as { ctx: { skills: { register: (value: unknown) => void }
     systemPrompt: { section: (value: { text(context: object): string }) => void }
     tools: { guard: (guard: (execution: { name: string }) => string | undefined) => void } } }
-  expect(ctx.skills.register).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: 'first review' }))
+  expect(ctx.skills.register).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({name:'dsh-superagent-workflow-review',content:expect.stringContaining('Review the actual diff')}))
   const guard = vi.mocked(ctx.tools.guard).mock.calls[0]![0]
   expect(guard({ name: 'bash' })).toMatch(/Read-only/)
   expect(guard({ name: 'write' })).toMatch(/Read-only/)
@@ -214,8 +225,8 @@ it('freezes project templates and role skills, gates dispatch and blocks rejecte
 }, 60000)
 
 it('serializes independent in-place tasks and pins each launch to the latest approved commit', async () => {
-  await change({ ...start(), environment: 'in-place' })
-  await control('approve', { tasks: [code('a', 'a.txt'), code('b', 'b.txt')] })
+  await change({ ...await publish([code('a','a.txt'),code('b','b.txt')]), environment: 'in-place' })
+  await control('confirm')
   expect(view().nodes.map(n => n.state)).toEqual(['running', 'queued'])
   commit(root, 'a.txt')
   await report('a', output)
@@ -232,7 +243,7 @@ kind: Workflow
 id: checkout
 roles: {developer: builtin:developer@1}
 steps:
-  - {id: implement, type: agent, role: developer, environment: in-place, output: code.v1, writes: [new.txt], acceptance: [Create]}
+  - {id: implement, type: agent, role: developer, environment: in-place, output: code.v1, writes: [new.txt], instructions: Create}
 `
   const publish = (source: string) => library.process({ kind: 'publish', generation: library.generation(), scope: 'project', source })
   await expect(publish(source.replace('in-place', 'read-only'))).rejects.toThrow(/Read-only/)
@@ -250,7 +261,7 @@ steps:
   expect(view().integrated).toBe(git(root, 'rev-parse', 'HEAD'))
 }, 30000)
 
-it('runs static design, an approved restricted runtime DAG and a static review and gate with the original v2 definition', async () => {
+it('runs static design, a validated restricted runtime DAG and a static review and gate with the original v2 definition', async () => {
   const library = host.runtime.workflows!.library
   const source = `apiVersion: 2
 kind: Workflow
@@ -277,16 +288,15 @@ patches:
   expect(host.runtime.store.threads.list()).toHaveLength(0)
   await publish(source.replace('a.txt, b.txt', 'different'))
   await control('confirm')
-  await report('spec--design', { summary: 'two files', recommendations: [] })
+  await report('spec', { summary: 'two files', recommendations: [] })
   const input = (id: string) => host.runtime.store.get(KV.workflows.binding(ticket(id)))!.input
   expect(input('build').instruction).toBe(launch.instruction)
   expect(input('build').inputs).toMatchObject({ design: { summary: 'two files' } })
   await expect(report('build', { tasks: [code('outside', 'other')] })).rejects.toThrow(/scope/)
   const tasks = [code('a', 'a.txt'), code('b', 'b.txt')]
   await report('build', { tasks })
-  expect(view().state).toBe('approval')
+  expect(view().state).toBe('running')
   expect((await post({ kind: 'approve', tasks: [code('outside', 'other')], runId: view().id, revision: view().revision })).status).toBe(400)
-  await control('approve', { tasks })
   expect(input('build--a').inputs).toMatchObject({ design: { summary: 'two files' } })
   commit(directory('build--a'), 'a.txt')
   commit(directory('build--b'), 'b.txt')
@@ -298,16 +308,15 @@ patches:
   expect(view().checkpoint).toBe('delivery')
   await control('confirm')
   expect(view().state).toBe('completed')
-  expect(view().definition?.sources).toContain('Workflow project:restricted@1')
+  expect(view().definition.sources).toContain('Workflow project:restricted@1')
 }, 60000)
 
-it('combines nested module and role skills once and freezes the guidance for dynamic workers', async () => {
+it('combines step and role skills once and freezes the guidance for dynamic workers', async () => {
   const { workflows, prompts, store } = host.runtime
   const library = workflows!.library
   const source = `apiVersion: 2
-kind: Module
-id: build-module
-skills: [documentation, testing]
+kind: Workflow
+id: scoped
 steps:
   - id: split
     type: task-graph
@@ -315,36 +324,24 @@ steps:
     allowRoles: [developer]
     writes: [src]
     instructions: Plan a small change
----
-apiVersion: 2
-kind: Module
-id: outer
-skills: [review, documentation]
-steps:
-  - {type: module, id: build, uses: build-module}
----
-apiVersion: 2
-kind: Workflow
-id: scoped
-steps:
-  - {type: module, id: group, uses: outer}
-  - {type: module, id: independent, uses: design, dependsOn: [group]}`
+    skills: [review, documentation, testing]
+  - {type: agent, id: independent, role: architect, instructions: Design, output: analysis.v1, dependsOn: [split]}`
   await library.process({ kind: 'publish', generation: library.generation(), scope: 'project', source })
   const launch = { kind: 'launch', reference: 'project:scoped@1', generation: library.generation(), requestId: randomUUID(), issueRevision: 1 }
-  const overrides = { documentation: { mode: 'replace', content: 'Prepare release notes' } }
-  prompts.stages.save({ baseRevision: 0, overrides })
+  const original = prompts.current().config
+  prompts.save({...original,skills:{'workflow-documentation':'Prepare release notes'}},0,'panel')
   expect((await post(launch)).status).toBe(409)
   await change({ ...launch, generation: library.generation() })
-  prompts.stages.save({ baseRevision: 1, overrides: {} })
+  prompts.save(original,1,'panel')
   await control('confirm')
-  const planner = 'group--build--split'
+  const planner = 'split'
   const tasks = [code('one', 'src/main.ts')]
   await report(planner, { tasks })
-  await control('approve', { tasks })
   const bound = store.get(KV.workflows.binding(ticket(planner + '--one')))!
-  expect(bound.skills.map(s => s.stage)).toEqual(['implementation', 'testing', 'review', 'documentation'])
-  expect(bound.skills.find(s => s.stage === 'documentation')!.content).toBe('Prepare release notes')
-  expect(view().nodes.find(n => n.id === 'independent--design')!.moduleSkills).toBeUndefined()
+  expect(bound.skills.map(s => s.id)).toEqual(['implementation', 'testing', 'review', 'documentation'])
+  expect(bound.skills.find(s=>s.id==='documentation')).toMatchObject({name:'builtin-workflow-documentation'})
+  expect(bound.skills.find(s=>s.id==='documentation')!.content).not.toBe('Prepare release notes')
+  expect(view().nodes.find(n => n.id === 'independent')!.stepSkills).toEqual([])
 }, 60000)
 
 const main = async (name: string, args: object = {}) => {
@@ -402,11 +399,11 @@ it('lets the main agent revise, validate and publish a durable working draft wit
   expect(host.runtime.store.threads.list()).toHaveLength(0)
 }, 60000)
 
-it('allows only a pending launch, protects both approval gates and denies worker or spoofed tool calls', async () => {
+it('allows only a pending launch, protects launch authorization and denies worker or spoofed tool calls', async () => {
   const { generation } = await main('workflow_list')
   const tools = host.tools.get(host.runtime.masterId)!
   const names = ['workflow_list', 'workflow_read', 'workflow_save', 'workflow_validate', 'workflow_simulate',
-    'workflow_publish', 'workflow_run', 'workflow_status', 'issue_list', 'issue_read', 'issue_search', 'issue_status', 'skill_list', 'skill_read']
+    'workflow_publish', 'workflow_run', 'workflow_control', 'workflow_status', 'issue_list', 'issue_read', 'issue_search', 'issue_status', 'skill_list', 'skill_read']
   expect(names.every(name => tools.has(name))).toBe(true)
   expect(tools.has('workflow_approve')).toBe(false)
   expect(await main('workflow_status')).toMatchObject({ items: [{ id: 1, revision: 1 }] })
@@ -419,23 +416,23 @@ it('allows only a pending launch, protects both approval gates and denies worker
   expect(host.runtime.store.threads.list()).toHaveLength(0)
   await expect(main('workflow_run', args)).rejects.toThrow()
   await control('confirm')
-  const worker = 'worker-' + ticket('spec--design')
+  const worker = 'worker-' + ticket('spec')
   for (const name of names) {
     await expect(host.runTool(worker, name, {})).rejects.toThrow(/not registered/)
     await expect(tools.get(name)!.execute({}, { signal: new AbortController().signal, agent: { id: worker } })).rejects.toThrow(/main agent/)
   }
-  await report('spec--design', { summary: 'approved design', recommendations: [] })
+  await report('spec', { summary: 'approved design', recommendations: [] })
   await report('build', { tasks: [code('file', 'a.txt')] })
   expect(await main('workflow_status', { issueId: 1, runId: result.runId }))
-    .toMatchObject({ state: 'approval', checkpoint: 'build', approvalRequired: true })
-  expect((await main('workflow_status', { issueId: 1, node: 'spec--design' })).text).toContain('approved design')
+    .toMatchObject({ state: 'running', checkpoint: null, approvalRequired: false })
+  expect((await main('workflow_status', { issueId: 1, node: 'spec' })).text).toContain('approved design')
   await expect(main('workflow_run', { ...args, tasks: [] })).rejects.toThrow()
-  expect(view().nodes.some(n => n.id === 'build--file')).toBe(false)
+  expect(view().nodes.find(n => n.id === 'build--file')?.state).toBe('running')
   await control('cancel')
   expect(await main('workflow_status', { issueId: 1 })).toMatchObject({ state: 'cancelled' })
 }, 60000)
 
-it('locks nested module and role collections before approval and propagates only to matching dynamic children', async () => {
+it('locks step and role collections before approval and propagates only to matching dynamic children', async () => {
   const manager = new SkillLibrary(join(root, 'catalog'), () => [], root)
   try {
     host.ctx.provide('skillManager', manager)
@@ -468,25 +465,12 @@ managed: [{skill: code-skill}]
 collections: [project:coding]
 ---
 apiVersion: 2
-kind: Module
-id: inner
-steps:
-  - {type: task-graph, id: split, role: architect, allowRoles: [developer], writes: [src], instructions: Plan work}
----
-apiVersion: 2
-kind: Module
-id: outer-set
-collections: [project:common]
-steps:
-  - {type: module, id: nested, uses: inner}
----
-apiVersion: 2
 kind: Workflow
 id: grouped
 roles: {developer: coder}
 steps:
-  - {type: module, id: group, uses: outer-set}
-  - {type: module, id: independent, uses: design, dependsOn: [group]}`
+  - {type: task-graph, id: split, role: architect, allowRoles: [developer], writes: [src], instructions: Plan work, skillGroups: [project:common]}
+  - {type: agent, id: independent, role: architect, instructions: Design, output: analysis.v1, dependsOn: [split]}`
     const library = host.runtime.workflows!.library
     const { generation } = await library.process({ kind: 'publish', scope: 'project', generation: library.generation(), source })
     const refs = manager.panelView().references!
@@ -498,14 +482,261 @@ steps:
     await save('common', [{ id: extra!.id }])
     await manager.change(manager.list().generation, { kind: 'delete-collection', workspace, name: 'coding' })
     await control('confirm')
-    const planner = 'group--nested--split'
+    const planner = 'split'
     const bound = (id: string) => host.runtime.store.get(KV.workflows.binding(ticket(id)))!.locked!
     expect(bound(planner).map(s => s.name)).toEqual(['base-skill'])
     const tasks = [code('one', 'src/main.ts')]
     await report(planner, { tasks })
-    await control('approve', { tasks })
     expect(bound(planner + '--one').map(s => s.name).sort()).toEqual(['base-skill', 'code-skill'])
-    expect(view().nodes.find(n => n.id === 'independent--design')!.moduleLocked).toBeUndefined()
+    expect(view().nodes.find(n => n.id === 'independent')!.stepLocked).toEqual([])
     await expect(library.prepare(launch.reference, library.generation())).rejects.toThrow(/coding/)
   } finally { await host.runtime.stop(); manager.close() }
 }, 60000)
+
+it('runs the full feature preset from the project default through design and final approvals', async () => {
+  const generation = host.runtime.workflows!.library.generation()
+  const reference = 'builtin:full-feature@1'
+  const result = await host.api('PUT','workflows/default',{reference,expected:'',generation})
+  expect(result.body).toMatchObject({defaultReference:reference})
+  expect(host.runtime.workflows!.view(1).run).toBeUndefined()
+  await change({kind:'launch',issueRevision:1,reference,generation,requestId:randomUUID()})
+  expect(view().state).toBe('approval')
+  expect(view().nodes.every(n=>!n.attempts.length)).toBe(true)
+  await control('confirm')
+  const input = (id:string)=>host.runtime.store.get(KV.workflows.binding(ticket(id)))!.input
+  await report('analysis',{summary:'requirement',recommendations:[]})
+  expect(input('design').inputs).toMatchObject({previous:{summary:'requirement'}})
+  await report('design',{summary:'design notes',recommendations:[]})
+  expect(view().checkpoint).toBe('consent')
+  await control('confirm')
+  expect(input('build').inputs).toMatchObject({previous:{summary:'design notes'}})
+  const tasks = [code('impl','file.txt')]
+  await report('build',{tasks})
+  expect(view().checkpoint).toBeUndefined()
+  expect(view().nodes.find(n=>n.id==='build--impl')?.state).toBe('running')
+  commit(directory('build--impl'),'file.txt')
+  await report('build--impl',output)
+  expect(input('test').upstream).toMatchObject([{id:'build--impl',output}])
+  commit(directory('test'),'tests.txt')
+  await report('test',{...output,summary:'tested'})
+  expect(input('review').inputs).toMatchObject({previous:{summary:'tested'}})
+  await report('review',{summary:'Reviewed',verdict:'approve',findings:[]})
+  expect(view().checkpoint).toBe('delivery')
+  await control('confirm')
+  expect(view().state).toBe('completed')
+},60000)
+
+it('runs verification in isolation, blocks failures and hands off results without commits', async () => {
+  const {store,workflows} = host.runtime
+  const library = workflows!.library
+  const source = JSON.stringify({kind:'Workflow',id:'checks',apiVersion:2,steps:[
+    {id:'verify',type:'agent',role:'developer',output:'verify.v1',instructions:'Run checks'},
+    {id:'inspect',type:'agent',role:'developer',access:'read',skills:['review','testing'],output:'analysis.v1',
+      input:{previous:{from:'verify',contract:'verify.v1'}},instructions:'Read results'},
+  ]})
+  await library.process({kind:'publish',scope:'project',generation:library.generation(),source})
+  const launch = {kind:'launch',issueRevision:1,reference:'project:checks@1',generation:library.generation(),requestId:randomUUID()}
+  expect((await post({...launch,environment:'read-only'})).status).toBe(409)
+  await change(launch)
+  expect(view().state).toBe('approval')
+  await control('confirm')
+  expect(directory('verify')).not.toBe(root)
+  const guard = (id:string) => {
+    const {ctx} = host.agents.get('worker-'+ticket(id))! as unknown as {ctx:{tools:{guard:(g:(e:{name:string})=>string|undefined)=>void}}}
+    return vi.mocked(ctx.tools.guard).mock.calls[0]![0]
+  }
+  expect(guard('verify')({name:'edit'})).toBeTruthy()
+  expect(guard('verify')({name:'pwsh'})).toBeUndefined()
+  await report('verify',{summary:'Failed',checks:['node --test failed'],passed:false})
+  expect(view().nodes.map(n=>n.state)).toEqual(['blocked','queued'])
+  await control('retry',{node:'verify'})
+  const result = {summary:'Passed',checks:['node --test passed'],passed:true}
+  await report('verify',result)
+  const inspect = store.get(KV.workflows.binding(ticket('inspect')))!
+  expect(inspect.role.access).toBe('read')
+  expect(inspect.skills.map(s=>s.id)).toEqual(['implementation','testing','review'])
+  expect(guard('inspect')({name:'pwsh'})).toBeTruthy()
+  expect(inspect.input.inputs).toMatchObject({previous:result})
+  await report('inspect',{summary:'Reviewed',recommendations:[]})
+  expect(view().state).toBe('completed')
+  expect(view().integrated).toBe(git(root,'rev-parse','HEAD'))
+},60000)
+
+const repeat = { mode:'loop', strategy:'continuous', idleMinutes:1, goal:'', criteria:'', writes:[],
+  dailyTokens:10000, dailyMinutes:10, dailyRounds:5, stallLimit:2 }
+const analysis = {summary:'Inspected',recommendations:['Check evidence']}
+const evaluation = {summary:'Verified',recommendations:[],data:{more:false,blocked:false,met:false,progress:true,evidence:'file:10',next:'Review'}}
+const launchRounds = (policy = repeat) => change({...start('builtin:analysis@1'),policy})
+it('sleeps without tickets, wakes on Git changes, reuses the launch grant and carries verified progress', async () => {
+  await launchRounds()
+  await control('confirm')
+  const first = view().id, worker = ticket('spec')
+  await report('spec',analysis)
+  await report('round--evaluate',evaluation)
+  expect(view().schedule?.wait).toBe('git')
+  const time = vi.spyOn(Date,'now')
+  try {
+    time.mockReturnValue(view().schedule!.due! + 1)
+    await host.runtime.workflows!.advance()
+    expect(view().id).toBe(first)
+    expect(ticket('spec')).toBe(worker)
+    commit(root,'event')
+    time.mockReturnValue(view().schedule!.due! + 1)
+    await Promise.all([host.runtime.workflows!.advance(),host.runtime.workflows!.advance()])
+    expect(view()).toMatchObject({state:'running',schedule:{round:2,rounds:2,root:first}})
+    expect(host.runtime.workflows!.view(1).history).toHaveLength(2)
+    expect(view().nodes[0]!.attempts).toHaveLength(1)
+    expect(view().approved).toBe(host.runtime.workflows!.view(1,first).run!.approved)
+    expect(ticket('spec')).not.toBe(worker)
+    expect(host.runtime.store.get(KV.workflows.binding(ticket('spec')))!.input.round?.previous?.evidence).toBe('file:10')
+  } finally { time.mockRestore() }
+},30000)
+it.each(['goal','loop-goal'])('plans and independently evaluates %s before ending',async mode=>{
+  await launchRounds({...repeat,mode,goal:'Finish',criteria:'Check file:10'})
+  await control('confirm')
+  await report('round--plan',analysis)
+  expect(host.runtime.store.get(KV.workflows.binding(ticket('spec')))!.input.round?.plan).toMatchObject(analysis)
+  await report('spec',analysis)
+  const approved = view().approved
+  const first = ticket('round--plan')
+  await report('round--evaluate',{...evaluation,data:{...evaluation.data,more:true}})
+  await host.runtime.workflows!.advance()
+  expect(view()).toMatchObject({state:'running',approved,schedule:{round:2,rounds:2}})
+  expect(ticket('round--plan')).not.toBe(first)
+  await host.runtime.idle()
+  await report('round--plan',analysis)
+  await report('spec',analysis)
+  await report('round--evaluate',{...evaluation,data:{...evaluation.data,met:true}})
+  expect(view()).toMatchObject({state:'completed',schedule:{progress:{met:true}}})
+},30000)
+it('pauses stalled work and only wakes a manually held loop once',async()=>{
+  await launchRounds({...repeat,strategy:'manual',stallLimit:1})
+  await control('confirm')
+  await report('spec',analysis)
+  await report('round--evaluate',{...evaluation,data:{...evaluation.data,progress:false}})
+  expect(view()).toMatchObject({paused:true,schedule:{wait:'manual',reason:'stalled'}})
+  await control('resume')
+  const action = {kind:'wake',runId:view().id,revision:view().revision}
+  await change(action)
+  expect((await post(action)).status).toBe(409)
+  expect(view()).toMatchObject({state:'running',schedule:{round:2,rounds:2},nodes:[{state:'running'},{state:'queued'}]})
+},30000)
+it('deduplicates usage, pauses on token exhaustion and rejects widened or in-place plans',async()=>{
+  expect((await post({...start(),policy:repeat})).status).toBe(409)
+  expect((await post({...start(),policy:{...repeat,writes:['*']},environment:'in-place'})).status).toBe(409)
+  await launchRounds()
+  await control('confirm')
+  const id = view().id
+  const w = host.runtime.workflows!
+  w.usage(id,'a',5000)
+  w.usage(id,'a',5000)
+  expect(view().schedule?.tokens).toBe(5000)
+  expect(w.usage(id,'b',5000)).toBe(false)
+  expect(view()).toMatchObject({paused:true,schedule:{reason:'budget'}})
+  expect((await post({kind:'resume',runId:id,revision:view().revision})).status).toBe(409)
+},30000)
+
+it('narrows writes in simulation and commits scoped files only from the current worker', async ()=>{
+  const request = {...start('builtin:quick-fix@1'),policy:{...repeat,writes:['docs']}}
+  const preview = await host.runtime.workflows!.library.process({kind:'simulate',source:'',scope:'project',
+    reference:request.reference,policy:request.policy,generation:request.generation})
+  expect(preview.simulations[0]!.steps[0]!.writes).toEqual(['docs'])
+  await change(request)
+  await control('confirm')
+  const worker = 'worker-'+ticket('fix')
+  const write = (file:string)=>host.runTool(worker,'orchestrator_write',{file,content:'one'})
+  await expect(write('src/file')).rejects.toThrow()
+  await expect(write('docs/../base')).rejects.toThrow()
+  await write('docs/one.md')
+  expect(git(directory('fix'),'show','HEAD:docs/one.md')).toBe('one')
+  await report('fix',output)
+  expect(view().nodes.find(n=>n.id==='review')?.state).toBe('running')
+},30000)
+it('keeps timer state across restart and rolls daily accounting over before automatic dispatch',async()=>{
+  await launchRounds({...repeat,strategy:'timer',dailyRounds:1})
+  await control('confirm')
+  await report('spec',analysis)
+  await report('round--evaluate',{...evaluation,data:{...evaluation.data,more:true}})
+  const {id,schedule} = view()
+  expect(schedule).toMatchObject({reason:'budget',wait:'timer',rounds:1})
+  const stateDir = host.directory
+  await host.runtime.stop()
+  vi.restoreAllMocks()
+  host = await startRuntime(undefined,root,undefined,stateDir)
+  expect(view().id).toBe(id)
+  const time = vi.spyOn(Date,'now').mockReturnValue(schedule!.due!+86400000)
+  try {
+    await control('resume')
+    await host.runtime.workflows!.advance()
+    expect(view()).toMatchObject({state:'running',schedule:{round:2,rounds:1,tokens:0}})
+  } finally { time.mockRestore() }
+},30000)
+
+it('runs two Loop + Goal rounds with task graphs and no manual steps on a single authorization',async()=>{
+  const library = host.runtime.workflows!.library
+  const source = JSON.stringify({apiVersion:2,kind:'Workflow',id:'automatic',steps:[
+    {type:'task-graph',id:'split',role:'architect',allowRoles:['reviewer'],writes:[],instructions:'Plan inspection'}]})
+  await library.process({kind:'publish',scope:'project',generation:library.generation(),source})
+  await change({...start('project:automatic@1'),policy:{...repeat,mode:'loop-goal',goal:'Review',criteria:'Evidence'}})
+  await control('confirm')
+  const approved = view().approved
+  for (const round of [1,2]) {
+    expect(view()).toMatchObject({state:'running',approved,schedule:{round}})
+    await report('round--plan',analysis)
+    await report('split',{tasks:[review]})
+    expect(view().nodes.find(n=>n.id==='split--review')?.state).toBe('running')
+    await report('split--review',{summary:'ok',verdict:'approve',findings:[]})
+    await report('round--evaluate',{...evaluation,data:{...evaluation.data,more:round===1,met:round===2}})
+    await host.runtime.workflows!.advance()
+    await host.runtime.idle()
+  }
+  expect(view()).toMatchObject({state:'completed',schedule:{progress:{met:true}}})
+},30000)
+
+it('authorizes one loop and waits only at explicit manual acceptance on each round',async()=>{
+  await change({...start(),policy:{...repeat,writes:['src'],dailyRounds:2}})
+  await host.runtime.workflows!.advance()
+  expect(view().state).toBe('approval')
+  expect(view().approved).toBeUndefined()
+  expect(view().nodes.every(n=>!n.attempts.length)).toBe(true)
+  await control('confirm')
+  const approved = view().approved
+  expect(approved).toBeTruthy()
+  for (const round of [1,2]) {
+    expect(view()).toMatchObject({state:'running',approved,schedule:{round,rounds:round}})
+    await report('spec',analysis)
+    const tasks = [code('part','src/file.ts')]
+    await expect(report('build',{tasks:[code('part','outside')]})).rejects.toThrow(/scope/)
+    expect(view().nodes.some(n=>n.id==='build--part')).toBe(false)
+    await report('build',{tasks})
+    expect(view().checkpoint).toBeUndefined()
+    expect(view().nodes.find(n=>n.id==='build--part')?.state).toBe('running')
+    expect((await post({kind:'confirm',runId:view().id,revision:view().revision})).status).toBe(409)
+    await host.runTool('worker-'+ticket('build--part'),'orchestrator_write',{file:'src/file.ts',content:'round '+round})
+    await report('build--part',output)
+    await report('review',{summary:'OK',verdict:'approve',findings:[]})
+    expect(view()).toMatchObject({state:'approval',checkpoint:'delivery'})
+    expect(view().nodes.find(n=>n.id==='round--evaluate')!.attempts).toHaveLength(0)
+    await control('confirm')
+    expect(view().schedule!.rounds).toBe(round)
+    await report('round--evaluate',{...evaluation,data:{...evaluation.data,more:true}})
+    await host.runtime.workflows!.advance()
+    await host.runtime.idle()
+  }
+  expect(view()).toMatchObject({paused:true,schedule:{round:2,reason:'budget'}})
+  expect(host.runtime.workflows!.view(1).history).toHaveLength(2)
+},60000)
+
+it('never extends a launch approval across an Issue or authority change',async()=>{
+  await launchRounds({...repeat,strategy:'manual'})
+  await control('confirm')
+  await report('spec',analysis)
+  await report('round--evaluate',evaluation)
+  const {id,revision} = view()
+  const {prompts,workflows} = host.runtime
+  prompts.save({...prompts.current().config,skills:{'workflow-analysis':'New guidance'}},0,'panel')
+  expect((await post({kind:'wake',runId:id,revision})).status).toBe(409)
+  await workflows!.advance()
+  expect(view()).toMatchObject({id,paused:true,schedule:{reason:'changed'}})
+  expect(workflows!.view(1).history).toHaveLength(1)
+},30000)

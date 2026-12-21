@@ -2,9 +2,9 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { parseResources } from '../src/workflow-template.ts'
-import { defaultTemplate } from '../src/workflow.ts'
+import { defaultRoles } from '../src/workflow.ts'
 import { zh } from '../src/client/locales.ts'
-import { usePanel, mount, click, type, text, field, find, settle, at } from './fixtures/panel.tsx'
+import { usePanel, mount, all, click, type, text, field, find, settle, at } from './fixtures/panel.tsx'
 import { server } from './fixtures/panel-server.ts'
 
 usePanel()
@@ -154,9 +154,8 @@ it('adds a project, scopes panel requests to it and switches back to Default', a
   expect(field<HTMLSelectElement>(zh['projects.current']).title).toBe('/home/Default')
   expect(server.requests.findLast(r => r.path.startsWith('issues?'))?.project).toBe('default')
 })
-it('edits project workflow templates and requests planning only on explicit action', async () => {
+it('requests a published workflow only on explicit action and retains dispatch choices', async () => {
   server.setup.local = true
-  server.workflow = { library: { generation: '0.0.-1', templates: [] }, templates: [{ template: defaultTemplate, revision: 0 }], history: [], run: undefined }
   await mount()
   await click(zh['tab.issues'])
   await click(zh['issues.create'])
@@ -165,18 +164,16 @@ it('edits project workflow templates and requests planning only on explicit acti
   const instruction = () => field<HTMLTextAreaElement>(zh['dispatch.instruction'])
   await type(instruction(), 'Do not modify the schema')
   await type(field<HTMLSelectElement>('执行环境'), 'isolated')
-  await click(zh['dispatch.workflow'])
+  await type(field<HTMLSelectElement>(zh['workflow.template']), 'builtin:standard-feature@1')
   expect(instruction().value).toBe('Do not modify the schema')
   expect(text()).not.toContain(zh['issues.send'])
-  await click(zh['dispatch.direct'])
+  await type(field<HTMLSelectElement>(zh['workflow.template']), '')
   expect(instruction().value).toBe('Do not modify the schema')
-  await click(zh['dispatch.workflow'])
-  await click(zh['workflow.edit'])
-  expect(text()).toContain(zh['workflow.hint'])
-  await click(zh.save)
-  await click(zh['workflow.auto'])
+  await type(field<HTMLSelectElement>(zh['workflow.template']), 'builtin:standard-feature@1')
+  expect(text()).not.toContain('经典模板')
+  await click(zh['workflow.launch'])
   expect(server.requests.filter(r => r.path === 'issues/1/workflow' && r.body).map(r => r.body)).toMatchObject([
-    { kind: 'save', template: { id: 'feature' } }, { kind: 'start', auto: true, issueRevision: 1, environment: 'isolated', instruction: 'Do not modify the schema' },
+    { kind: 'launch', reference: 'builtin:standard-feature@1', issueRevision: 1, environment: 'isolated', instruction: 'Do not modify the schema' },
   ])
 })
 it('saves a draft separately from commenting and dispatching', async () => {
@@ -318,15 +315,15 @@ it('edits a single workflow resource without dropping the JSON format or depende
   server.setup.local = true
   at({ page: 'workflows' })
   await mount()
-  await click('高级配置')
+  await click('高级配置 · 编辑源码')
   const editor = field<HTMLTextAreaElement>('YAML / JSON')
-  const plan = { kind: 'Workflow', roles: { owner: 'project:dev', qa: 'project:reviewer' }, steps: [
+  const plan = { apiVersion: 2, kind: 'Workflow', id: 'check', roles: { owner: 'project:dev', qa: 'project:reviewer' }, steps: [
     { id: 'code', type: 'agent', role: 'owner', output: 'code.v1' },
     { id: 'verify', type: 'agent', role: 'owner', dependsOn: ['code'] },
   ] }
   await type(editor, JSON.stringify(plan))
   await click(document.querySelectorAll<HTMLElement>('.dt-step-list button')[1]!)
-  await type(field<HTMLSelectElement>('verify 角色'), 'qa')
+  await click(document.querySelector<HTMLElement>('[data-role="qa"]')!)
   await click('verify 上移')
   expect(JSON.parse(editor.value)).toEqual({ ...plan, steps: [{ ...plan.steps[1], role: 'qa' }, plan.steps[0]] })
   expect(server.requests.some(r => r.body)).toBe(false)
@@ -339,12 +336,12 @@ it('isolates step skills, saves a draft and requires a separate publish confirma
   await click(document.querySelectorAll<HTMLElement>('.dt-step-list button')[2]!)
   await click('定制这一步')
   await type(field<HTMLSelectElement>('执行环境'), 'isolated')
-  await click('定制技能与指令')
+  await click('复制并定制')
   await click(document.querySelector<HTMLElement>('.dt-step-detail .dt-card input[type="checkbox"]')!)
   await click('保存草稿')
   expect(text()).toContain('草稿已保存')
   await click('退出编辑')
-  await click('切换模板')
+  await click('草稿与历史版本')
   await click(document.querySelector<HTMLElement>('.dt-library .dt-row')!)
   const publication = () => server.requests.map(r => r.body as { kind?: string; source?: string } | undefined).find(body => body?.kind === 'publish')
   await click('发布新版本')
@@ -366,8 +363,8 @@ it('isolates step skills, saves a draft and requires a separate publish confirma
   const issue = { id: 23, title: 'Launch', state: 'open' as const, revision: 1, updated: '2026-06-01' }
   server.issueList = { items: [{ ...issue, agent: 'approval' }], more: false }
   server.issue = { issue: { ...issue, body: '' }, thread: 'local', pending: false, dispatch: 'idle', messages: [], tickets: [], more: false }
-  server.workflow = { library: { generation: '2', templates: [{ reference: 'project:my-standard-feature@1', scope: 'project', name: 'Feature' }] },
-    templates: [{ template: defaultTemplate, revision: 0 }], history: [], run: undefined }
+  server.workflow = { library: { defaultReference: '', generation: '2', templates: [{ reference: 'project:my-standard-feature@1', scope: 'project', description: undefined, steps: undefined, name: 'Feature' }] },
+    history: [], run: undefined }
   await click('用于 Issue →')
   await click(document.querySelector<HTMLElement>('button.dt-issue-line')!)
   expect(field<HTMLSelectElement>(zh['workflow.template']).value).toBe('project:my-standard-feature@1')
@@ -378,47 +375,42 @@ it('isolates step skills, saves a draft and requires a separate publish confirma
   ])
 })
 
-it('never falls back to legacy dispatch for a withdrawn workflow version', async () => {
+it('never dispatches a different plan for a withdrawn workflow version', async () => {
   server.setup.local = true
   server.issue = { issue: { id: 5, title: 'Test', body: '', state: 'open', revision: 1, updated: '2026-06-01' },
     thread: 'local', pending: false, dispatch: 'idle', messages: [], tickets: [], more: false }
-  server.workflow = { library: { generation: '1', templates: [] }, templates: [{ template: defaultTemplate, revision: 0 }], history: [], run: undefined }
+  server.workflow = { library: { defaultReference: '', generation: '1', templates: [] }, history: [], run: undefined }
   at({ page: 'issues', id: '5', query: { template: 'project:gone@1' } })
   await mount()
   expect(text()).toContain('预选版本已不可用')
-  expect(text()).not.toContain(zh['workflow.auto'])
+  expect(text()).not.toContain(zh['workflow.launch'])
   expect(server.requests.some(r => r.body)).toBe(false)
 })
 
-it('retains the form draft across defaults and shared resources and blocks invalid permissions before publishing', async () => {
+it('retains an unfinished workflow across role management and narrows a developer to read-only', async () => {
   server.setup.local = true
   at({ page: 'workflows' })
   await mount()
   await click('新建流程模板')
-  await click('+ 添加步骤')
+  await click(document.querySelector<HTMLElement>('[data-preset="analysis"]')!)
   await type(field<HTMLInputElement>('步骤名称'), '检查改动')
-  await type(field<HTMLSelectElement>('agent 角色'), 'developer')
-  expect(text()).toContain('读写角色需要代码变更格式')
-  await click('共享资源')
-  await click(zh['stageSkill.stages'])
-  await click('流程模板')
+  await click(document.querySelector<HTMLElement>('[data-role="developer"]')!)
+  expect(text()).toContain('本步限制为只读')
+  await click('角色管理')
+  await click('流程管理')
   expect(field<HTMLInputElement>('步骤名称').value).toBe('检查改动')
-  await click('发布新版本')
-  expect(text()).toContain('Incompatible role')
-  expect(document.querySelector('[role="dialog"]')).toBeNull()
-  await type(field<HTMLSelectElement>('agent 角色'), 'architect')
-  await type(field<HTMLSelectElement>('新增类型'), 'approval')
   await click('+ 添加步骤')
+  await click(document.querySelector<HTMLElement>('[data-preset="approval"]')!)
   await click('预演流程')
   expect(text()).toContain('流程预演')
-  expect(server.requests.filter(r => r.body).map(r => r.body)).toMatchObject([{ kind: 'validate' }, { kind: 'simulate' }])
+  expect(server.requests.filter(r => r.body).map(r => r.body)).toMatchObject([{ kind: 'simulate', source:expect.stringContaining('access: read') }])
 })
 
 it('previews inherited patches, keeps approvals when detaching and recovers from partial advanced YAML', async () => {
   server.setup.local = true
   at({ page: 'workflows' })
   await mount()
-  await click('高级配置')
+  await click('高级配置 · 编辑源码')
   await click('JSON')
   expect(text()).not.toContain('保存草稿')
   await click('继承示例')
@@ -437,20 +429,21 @@ it('previews inherited patches, keeps approvals when detaching and recovers from
   expect(server.requests.filter(r => r.body)).toHaveLength(1)
 })
 
-it('binds a module copy to one step and drops its companion when returning to the shared design', async () => {
+it('edits built-in steps directly on the copy with no separate output or fragment management', async () => {
   server.setup.local = true
   at({ page: 'workflows' })
   await mount()
+  await click(document.querySelector<HTMLElement>('.dt-journey-list button')!)
   await click('定制这一步')
-  await click('定制技能与指令')
-  await click(document.querySelector<HTMLElement>('.dt-step-detail .dt-card input[type="checkbox"]')!)
-  await click('高级配置')
+  await type(field<HTMLInputElement>('步骤名称'),'设计变更')
+  expect(text()).not.toMatch(/流程片段|结构化输出|转为独立步骤|高级设置 · 运行环境/)
+  expect(text()).toContain('本步骤额外技能')
+  expect(text()).toContain('并发上限')
+  await click('高级配置 · 编辑源码')
   const editor = field<HTMLTextAreaElement>('YAML / JSON')
-  expect(parseResources(editor.value)).toMatchObject([
-    { kind: 'Workflow' }, { kind: 'Module', id: 'my-standard-feature-spec-module', skills: ['analysis'] },
-  ])
-  await type(field<HTMLSelectElement>('复用步骤组'), 'design')
-  expect(parseResources(editor.value)).toHaveLength(1)
+  expect(parseResources(editor.value)).toMatchObject([{kind:'Workflow',steps:[
+    {type:'agent',title:'设计变更'}, {type:'task-graph'}, {type:'agent'}, {type:'approval'}
+  ]}])
   await click('验证配置')
   expect(text()).toContain('验证通过')
 })
@@ -593,4 +586,217 @@ it('renders safe GitLab references and filters without offering remote writes', 
   expect(text()).not.toContain(zh['issues.create'])
   await type(document.querySelector<HTMLInputElement>('input[placeholder="Release 1"]')!, 'Release 1')
   expect(field<HTMLInputElement>(zh['issues.search']).value).toBe('milestone:"Release 1"')
+})
+
+it('defaults new dispatches to a published template and lets the user override without auto-starting', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  await click(document.querySelector<HTMLElement>('[data-ref="builtin:quick-fix@1"]')!)
+  await click('设为项目默认')
+  expect(server.requests.find(r=>r.path==='workflows/default')?.body).toMatchObject({reference:'builtin:quick-fix@1',expected:''})
+  await click(zh['tab.issues'])
+  await click(zh['issues.create'])
+  await type(field<HTMLInputElement>(zh['issues.title']), 'Regression')
+  await click(zh.save)
+  const selector = field<HTMLSelectElement>(zh['workflow.template'])
+  expect(selector.value).toBe('builtin:quick-fix@1')
+  expect(text()).toContain('修复问题')
+  await type(field<HTMLTextAreaElement>(zh['dispatch.instruction']), 'Verify before shipping')
+  await type(selector, '')
+  expect(field<HTMLTextAreaElement>(zh['dispatch.instruction']).value).toBe('Verify before shipping')
+  expect(server.requests.some(r=>r.path.endsWith('/workflow') && r.body)).toBe(false)
+})
+
+it('connects added steps, rewires after moving and allows disabling all MCP tools without YAML editing', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  await click('新建流程模板')
+  for (const kind of ['analysis','approval','implement','review']) {
+    if (kind!=='analysis') await click('+ 添加步骤')
+    await click(document.querySelector<HTMLElement>('[data-preset="'+kind+'"]')!)
+  }
+  const policy = [...document.querySelectorAll('label')].find(l=>l.textContent==='继承项目授权')!
+  await click(policy.querySelector('input')!)
+  await click('高级配置 · 编辑源码')
+  const steps = () => parseResources(field<HTMLTextAreaElement>('YAML / JSON').value)[0]!
+  expect(steps()).toMatchObject({steps:[
+    {id:'analysis'}, {id:'approval',dependsOn:['analysis']},
+    {id:'implement',dependsOn:['approval'],input:{previous:{from:'analysis'}}},
+    {id:'review',dependsOn:['implement'],input:{previous:{from:'implement',contract:'code.v1'}},mcp:[]},
+  ]})
+  await click('review 上移')
+  expect(steps()).toMatchObject({steps:[{id:'analysis'},{id:'approval'},
+    {id:'review',dependsOn:['approval'],mcp:[],input:{previous:{from:'analysis'}}},
+    {id:'implement',dependsOn:['review'],input:{previous:{from:'review',contract:'review.v1'}}}]})
+  expect(server.requests.some(r=>r.body)).toBe(false)
+})
+
+it('shows generated tasks on the timeline without a separate approval action', async () => {
+  server.setup.local = true
+  const issue = {id:5,title:'Test',body:'',state:'open' as const,revision:1,updated:'2026-06-01'}
+  server.issue = {issue,thread:'local',pending:false,dispatch:'workflow',messages:[],tickets:[],more:false}
+  const tasks = ['design','implement','review'].map((id,i)=>({id,title:id,role:defaultRoles[i]!.id,acceptance:['Check'],
+    dependsOn:i?['design']:[],writes:i===1?['*']:[],contract:['analysis.v1','code.v1','review.v1'][i]}))
+  const graph = {allowRoles:defaultRoles.map(r=>r.id),maxTasks:8,writes:['*']}
+  const run = {id:'run',revision:4,state:'running',created:issue.updated,issue,approved:issue.updated,environment:'auto',
+    definition:{name:'Feature',roles:defaultRoles.map(role=>({...role,collections:[],managed:[]})),sources:[],warnings:[]},
+    nodes:[{...tasks[0],id:'plan',type:'task-graph',contract:'plan.v1',graph,state:'done',attempts:[]},
+      ...tasks.map(t=>({...t,id:'plan--'+t.id,type:'agent',dependsOn:['plan',...t.dependsOn.map(id=>'plan--'+id)],
+        state:t.dependsOn.length?'queued':'running',attempts:[]}))]}
+  server.workflow = {library:{generation:'',defaultReference:'',templates:[]},history:['run'],
+    run:run as unknown as NonNullable<typeof server.workflow>['run']}
+  at({page:'issues',id:'5'})
+  await mount()
+  expect(document.querySelectorAll('.dt-run-timeline li')).toHaveLength(4)
+  expect(document.querySelectorAll('.dt-run-timeline li[data-child=true]')).toHaveLength(3)
+  expect(text()).not.toContain(zh['workflow.proceed'])
+  expect(server.requests.some(r=>r.body)).toBe(false)
+})
+
+it('leads with the four steps and shows the responsible roles and approvals without internal configuration', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  const main = document.querySelector('.dt-journey')!
+  expect([...main.querySelectorAll('li>button strong')].map(s=>s.textContent)).toEqual(['技术设计','拆解与实现','代码审查','人工验收'])
+  expect(main.textContent).toContain('架构师 拆解 → 开发者 实施')
+  expect(text()).not.toMatch(/builtin:|YAML|dsh-superagent-stage|可复用步骤组/)
+  await click(main.querySelectorAll<HTMLElement>('li>button')[1]!)
+  const details = main.querySelector('.dt-step-detail')!
+  expect(details.textContent).toContain('执行角色 · 架构师')
+  expect(details.textContent).toContain('子任务角色 · 开发者')
+  expect(details.textContent).toContain('执行指令')
+  expect(details.textContent).toContain('后续步骤代码审查')
+  expect(server.requests.some(r=>r.body)).toBe(false)
+})
+
+it('distinguishes role skills from step additions and keeps steps intact when assigning a role', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  await click('高级配置 · 编辑源码')
+  const editor = field<HTMLTextAreaElement>('YAML / JSON')
+  const spec = [{kind:'Workflow',apiVersion:2,id:'demo',steps:[
+    {type:'agent',id:'first',role:'auditor',output:'analysis.v1',instructions:'Inspect',skillNames:['only-here']},
+    {type:'approval',id:'signoff',dependsOn:['first']},
+  ]},{kind:'Role',apiVersion:2,id:'auditor',access:'read',instructions:'Test',managed:[{skill:'from-role'}],skills:['review','testing']}]
+  await type(editor,JSON.stringify(spec))
+  const sources = () => document.querySelector('.dt-origins')!.textContent
+  expect(sources()).toContain('from-role')
+  expect(sources()).toContain('代码审查、测试验证')
+  expect(sources()).toContain('only-here')
+  await click(document.querySelector<HTMLElement>('[data-role="reviewer"]')!)
+  expect(sources()).not.toContain('from-role')
+  expect(sources()).toContain('only-here')
+  expect(JSON.parse(editor.value)[0].steps).toEqual([{...spec[0]!.steps![0],role:'reviewer'},spec[0]!.steps![1]])
+})
+
+it('builds custom report fields on a workflow step without source editing', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  await click('角色管理')
+  expect(text()).toContain('阅读项目代码')
+  expect(document.querySelector('[aria-label="Resource ID"]')).toBeNull()
+  await click('流程管理')
+  await click('新建流程模板')
+  await click(document.querySelector<HTMLElement>('[data-preset="analysis"]')!)
+  await type(field<HTMLInputElement>('新字段名称'),'risk-level')
+  await click('添加字段')
+  await type(field<HTMLSelectElement>('risk-level'),'number')
+  await click('验证配置')
+  expect(text()).toContain('验证通过')
+  expect(server.requests.filter(r=>r.body).map(r=>r.body)).toMatchObject([{kind:'validate',source:expect.stringContaining('risk-level: number')}])
+})
+
+it('copies selected steps into a workflow and preserves new role instructions', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  await click('新建流程模板')
+  const choose = (id:string)=>click(document.querySelector<HTMLElement>('[data-preset="'+id+'"]')!)
+  await choose('verify')
+  await click('+ 添加步骤')
+  await choose('review')
+  await click('+ 添加步骤')
+  await click('标准开发')
+  const copy = all('section').find(el=>el.querySelector(':scope > strong')?.textContent==='从已有流程复制步骤')!
+  await click(copy.querySelectorAll<HTMLInputElement>('input')[2]!)
+  await click('添加所选步骤')
+  await click(all('.dt-studio .dt-step-list button').at(-1)!)
+  await click('＋ 新建角色')
+  await type(field<HTMLInputElement>('角色名称'),'质量负责人')
+  await type(field<HTMLTextAreaElement>('角色指令'),'检查边界条件')
+  await click(document.querySelector<HTMLElement>('.dt-step-options input')!)
+  await click('高级配置 · 编辑源码')
+  const items = parseResources(field<HTMLTextAreaElement>('YAML / JSON').value)
+  expect(items).toMatchObject([
+    {kind:'Workflow',steps:[{id:'verify'},{id:'review'},{id:'review-2',skills:['analysis'],input:{previous:{from:'review'}}}]},
+    {kind:'Role',name:'质量负责人',instructions:'检查边界条件',access:'read'},
+  ])
+  expect(server.requests.some(r=>r.body)).toBe(false)
+})
+
+it('starts from an existing workflow and exposes the design role on the copy', async () => {
+  server.setup.local = true
+  at({page:'workflows'})
+  await mount()
+  await click('新建流程模板')
+  await click('从「标准开发」开始')
+  await click(document.querySelector<HTMLElement>('[data-role="reviewer"]')!)
+  await click('高级配置 · 编辑源码')
+  const [flow] = parseResources(field<HTMLTextAreaElement>('YAML / JSON').value)
+  expect(flow).toMatchObject({steps:[
+    {id:'spec',type:'agent',role:'reviewer'},{type:'task-graph',input:{design:{from:'spec'}}},
+    {type:'agent'},{type:'approval'},
+  ]})
+  expect(server.requests.some(r=>r.body)).toBe(false)
+})
+
+it('keeps Goal and Loop separate from the selected workflow and sends limits on launch', async()=>{
+  server.setup.local = true
+  await mount()
+  await click(zh['tab.issues'])
+  await click(zh['issues.create'])
+  await type(field<HTMLInputElement>(zh['issues.title']), 'Verify')
+  await click(zh.save)
+  await click('Loop + Goal')
+  await type(field<HTMLSelectElement>(zh['workflow.template']), 'builtin:standard-feature@1')
+  await click('Git 变化')
+  for (const [name,value] of [['目标','交付'],['验收条件','测试通过'],['可写范围','src']] as const) {
+    const input = all('label').find(el=>el.textContent?.startsWith(name))!.querySelector('textarea')!
+    await type(input,value)
+  }
+  await click(zh['workflow.launch'])
+  expect(server.requests.find(r=>r.path==='issues/1/workflow' && r.body)?.body).toMatchObject({
+    reference:'builtin:standard-feature@1',policy:{mode:'loop-goal',goal:'交付',criteria:'测试通过',strategy:'git',writes:['src'],dailyRounds:10}
+  })
+})
+
+it.each([false,true])('distinguishes one-time run consent from an explicit checkpoint (gate=%s)',async gate=>{
+  server.setup.local = true
+  const issue = {id:5,title:'Review',body:'',state:'open' as const,revision:1,updated:'2026-06-01'}
+  server.issue = {issue,thread:'local',pending:false,dispatch:'workflow',messages:[],tickets:[],more:false}
+  const run = {id:'run',revision:3,state:'approval',issue,created:issue.updated,environment:'isolated',
+    approved:gate ? issue.updated : undefined, checkpoint:gate ? 'delivery' : undefined,templateRevision:4,
+    definition:{name:'Review',roles:[],sources:[],warnings:[]},
+    schedule:{round:gate?2:1,stalled:0,day:'2026-06-01',ms:0,tokens:0,roundTokens:0,roundMs:0,rounds:0,
+      policy:{mode:'loop-goal',strategy:'continuous',goal:'Verify changes',criteria:'Tests pass',writes:['src'],
+        dailyTokens:10000,dailyMinutes:20,dailyRounds:3,idleMinutes:5,stallLimit:2}},
+    nodes:[{id:'delivery',type:'approval',contract:'approval',title:'确认交付',state:'queued',role:'',acceptance:[],dependsOn:[],writes:[],attempts:[]}]}
+  server.workflow = {library:{generation:'',defaultReference:'',templates:[]},history:['run'],
+    run:run as unknown as NonNullable<typeof server.workflow>['run']}
+  at({page:'issues',id:'5'})
+  await mount()
+  expect(text()).toContain('Verify changes')
+  expect(text()).toContain('Tests pass')
+  expect(text()).toContain('可写范围 · src')
+  expect(text().includes('启动后需人工确认的步骤 · 确认交付')).toBe(!gate)
+  expect(text().includes('授权并启动持续运行')).toBe(!gate)
+  expect(text().includes(zh['workflow.proceed'])).toBe(gate)
+  expect(server.requests.some(r=>r.body)).toBe(false)
+  await click(gate ? zh['workflow.proceed'] : '授权并启动持续运行')
+  expect(server.requests.filter(r=>r.body).map(r=>r.body)).toEqual([{kind:'confirm',runId:'run',revision:3}])
 })

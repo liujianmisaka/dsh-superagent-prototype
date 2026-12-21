@@ -543,11 +543,11 @@ button.dt-issue-line[aria-current] { background:var(--wb-active); }
 .dt-flow-batch { display:grid; gap:6px; padding:10px 0; border-top:1px solid var(--dsw-alias-border-l3); }
 .dt-studio { display:grid; gap:18px; grid-template-columns:minmax(220px,30%) minmax(0,1fr); align-items:start; }
 .dt-step-list { display:grid; gap:5px; }
-.dt-step-list button { display:flex; align-items:center; padding:12px; border-radius:10px; border:1px solid transparent; gap:10px; background:none; color:inherit; text-align:left; font:inherit; cursor:pointer; overflow-wrap:anywhere; }
-.dt-step-list button:hover { background:var(--wb-hover); }
-.dt-step-list button[aria-pressed=true] { background:var(--wb-active); color:var(--wb-accent); border-color:color-mix(in srgb,var(--wb-accent) 32%,transparent); }
-.dt-step-list button span:first-child { display:grid; flex:none; place-items:center; border-radius:50%; width:25px; height:25px; border:1px solid var(--wb-line); font-size:12px; }
-.dt-step-list button[aria-pressed=true] span:first-child { background:var(--wb-accent); color:var(--wb-bg); }
+.dt-studio .dt-step-list button { display:flex; align-items:center; padding:12px; border-radius:10px; border:1px solid transparent; gap:10px; background:none; color:inherit; text-align:left; font:inherit; cursor:pointer; overflow-wrap:anywhere; }
+.dt-studio .dt-step-list button:hover { background:var(--wb-hover); }
+.dt-studio .dt-step-list button[aria-pressed=true] { background:var(--wb-active); color:var(--wb-accent); border-color:color-mix(in srgb,var(--wb-accent) 32%,transparent); }
+.dt-studio .dt-step-list button span:first-child { display:grid; flex:none; place-items:center; border-radius:50%; width:25px; height:25px; border:1px solid var(--wb-line); font-size:12px; }
+.dt-studio .dt-step-list button[aria-pressed=true] span:first-child { background:var(--wb-accent); color:var(--wb-bg); }
 .dt-step-list small { display:block; font-size:12px; margin-top:3px; }
 .dt-step-detail { padding:clamp(14px,2cqw,26px); gap:16px; }
 .dt-step-detail dl { display:grid; grid-template-columns:auto minmax(0,1fr); margin:0; gap:10px 22px; border-block:1px solid var(--wb-line); padding:16px 0; }
@@ -560,8 +560,8 @@ button.dt-issue-line[aria-current] { background:var(--wb-active); }
 @container workarea (max-width:700px) {
   .dt-studio { grid-template-columns:minmax(0,1fr); gap:12px; }
   .dt-step-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .dt-step-list button { padding:7px; gap:6px; align-items:start; }
-  .dt-step-list button span:first-child { width:19px; height:19px; }
+  .dt-studio .dt-step-list button { padding:7px; gap:6px; align-items:start; }
+  .dt-studio .dt-step-list button span:first-child { width:19px; height:19px; }
 }
 #dt-record { display:flex; flex-direction:column; gap:16px; min-width:0; }
 .dt-runs summary { padding:8px 0; cursor:pointer; font-weight:600; }
@@ -579,4 +579,68 @@ button.dt-issue-line[aria-current] { background:var(--wb-active); }
 @container workbench (max-width:860px) {
   .wb .dt-load-link { order:-1; white-space:nowrap; }
   .wb .wb-scope { flex:1 1 120px; }
+}
+/* Workflow library, ordered step lists and per-issue approval. */
+.dt-step-fold { padding-block:10px; border-top:1px solid var(--wb-line); }
+.dt-step-fold summary { cursor:pointer; font-weight:500; overflow-wrap:anywhere; }
+.dt-step-fold[open]>summary { margin-bottom:12px; }
+.dt-step-options { display:grid; gap:5px; max-height:210px; overflow:auto; overflow-wrap:anywhere; }
+.dt-step-options label { padding:5px; border-radius:5px; }
+.dt-step-options label:hover { background:var(--wb-hover); }
+.dt-dispatch { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.dt-dispatch .dt-field>.dt-select { width:100%; }
+.dt-sequence { display:flex; flex-wrap:wrap; gap:5px; align-items:center; color:var(--wb-muted); font-size:13px; }
+.dt-sequence span+span::before { content:'→'; margin-right:5px; }
+.dt-run-timeline { margin:4px 0; padding:0 0 0 8px; list-style:none; }
+.dt-run-timeline>li { position:relative; grid-template-columns:minmax(0,1fr); border-left:2px solid var(--wb-line); display:grid; gap:5px; padding:0 0 18px 18px; overflow-wrap:anywhere; }
+.dt-run-timeline>li:last-child { border-left-color:transparent; padding-bottom:0; }
+.dt-run-timeline>li::before { content:''; position:absolute; top:6px; left:-6px; width:10px; height:10px; border-radius:50%; background:var(--wb-muted); }
+.dt-run-timeline>li[data-state=done]::before { background:var(--wb-good); }
+.dt-run-timeline>li[data-state=running]::before { background:var(--wb-accent); box-shadow:0 0 0 4px var(--wb-active); }
+.dt-run-timeline>li[data-state=blocked]::before { background:#d97706; }
+.dt-run-timeline>li[data-child=true] { padding-left:36px; }
+.dt-run-timeline summary,.dt-run-timeline small,.dt-run-timeline .wb-tools>span { color:var(--wb-muted); font-size:13px; }
+
+.dt-flow-select { display:flex; align-items:center; flex-wrap:wrap; padding:12px 0; gap:8px; border-bottom:1px solid var(--wb-line); }
+.dt-flow-select label { display:flex; gap:10px; flex-wrap:wrap; align-items:center; max-width:100%; }
+.dt-flow-select .dt-select { min-width:150px; width:auto; max-width:100%; }
+.dt-flow-select>.wb-tools { margin-left:auto; }
+.dt-journey { display:grid; gap:14px; color:var(--wb-text); min-width:0; }
+.dt-journey-list { grid-template-columns:minmax(0,1fr); padding:0; margin:0; list-style:none; gap:0; border:1px solid var(--wb-line); border-radius:14px; }
+.dt-journey-list>li { position:relative; min-width:0; }
+.dt-journey-list>li+li { border-top:1px solid var(--wb-line); }
+.dt-journey-list>li:not(:last-child)::before { content:''; position:absolute; left:32px; top:32px; bottom:-36px; width:1px; background:var(--wb-line); pointer-events:none; }
+.dt-journey-list>li>button { display:grid; position:relative; grid-template-columns:32px minmax(0,1fr) minmax(140px,28%) 100px; align-items:center; gap:16px; width:100%; padding:16px; font:inherit; text-align:left; border:0; border-radius:12px; background:none; cursor:pointer; color:inherit; overflow-wrap:anywhere; }
+.dt-journey-list>li>button:hover,.dt-journey-list>li>button[aria-expanded=true] { background:var(--wb-tint); }
+.dt-journey-list>li>button>span:first-child { display:grid; place-items:center; border-radius:50%; background:var(--wb-bg); box-shadow:inset 0 0 0 1px var(--wb-line); color:var(--wb-accent); width:32px; height:32px; font-weight:600; }
+.dt-journey-list>li>button>span:last-child { color:var(--wb-accent); font-size:12px; text-align:right; }
+.dt-journey-list>li[data-human=true]>button>span:nth-child(3) { color:var(--wb-accent); }
+.dt-journey-list .dt-step-detail { position:relative; margin:0 14px 16px 64px; background:var(--wb-bg); }
+.dt-origins { display:grid; gap:10px; overflow-wrap:anywhere; }
+.dt-origins>div { display:grid; grid-template-columns:minmax(110px,30%) minmax(0,1fr); gap:10px; }
+.dt-origins small { display:block; margin-top:3px; }
+@container workarea (max-width:850px) {
+  .dt-journey-list>li>button { grid-template-columns:32px minmax(0,1fr); gap:5px 12px; }
+  .dt-journey-list>li>button>span:not(:first-child) { grid-column:2; text-align:left; }
+  .dt-journey-list .dt-step-detail { margin:0 8px 8px; }
+  .dt-origins>div { grid-template-columns:minmax(0,1fr); gap:3px; }
+  .dt-flow-select>.wb-tools { margin-left:0; }
+}
+.dt-catalog[data-edit=false] { display:grid; grid-template-columns:minmax(200px,23%) minmax(0,1fr); gap:24px; align-items:start; }
+.dt-catalog-index, .dt-catalog-index section { display:grid; gap:6px; min-width:0; }
+.dt-catalog-index { gap:16px; padding-right:16px; border-right:1px solid var(--wb-line); }
+.dt-choice-grid { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); }
+.dt-catalog-index section button, .dt-choice-grid button { display:grid; text-align:left; gap:5px; padding:12px; align-content:start; color:inherit; font:inherit; background:transparent; border:1px solid var(--wb-line); border-radius:9px; cursor:pointer; overflow-wrap:anywhere; }
+.dt-catalog-index section button { border-color:transparent; }
+.dt-catalog-index section button:hover, .dt-choice-grid button:enabled:hover { background:var(--wb-hover); }
+.dt-catalog-index section button[aria-pressed=true], .dt-choice-grid button[aria-pressed=true] { background:var(--wb-active); border-color:color-mix(in srgb,var(--wb-accent) 50%,transparent); color:var(--wb-accent); }
+.dt-choice-grid button:disabled { cursor:not-allowed; opacity:.65; }
+.dt-choice-grid small, .dt-catalog-index small { line-height:1.5; overflow-wrap:anywhere; }
+.dt-catalog-index button small { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.dt-studio .dt-step-fold .dt-section { gap:9px; overflow-wrap:anywhere; }
+@container workarea (max-width:900px) {
+  .dt-catalog[data-edit=false] { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .dt-catalog-index { border:0; padding:0; }
+  .dt-catalog-index section { grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); }
+  .dt-catalog-index section>small { grid-column:1/-1; }
 }

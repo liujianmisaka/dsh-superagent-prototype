@@ -206,7 +206,7 @@ it('binds drafts and skill queries to the owning main agent and shares only publ
   const a = (name: string, args: object = {}) => host.runTool(host.runtime.masterId, name, args)
   const b = (name: string, args: object = {}) => host.runTool(second.masterId, name, args)
   expect(await a('skill_list')).toMatchObject({ connected: false, total: 9 })
-  expect(await a('skill_read', { kind: 'stage', id: 'review' })).toMatchObject({ text: expect.stringContaining('Review the actual diff') })
+  expect(await a('skill_read', { kind: 'bundled', id: 'review' })).toMatchObject({ text: expect.stringContaining('Review the actual diff') })
   const manager = new SkillLibrary(join(root, 'catalog'), () => [], root)
   try {
     host.ctx.provide('skillManager', manager)

@@ -7,7 +7,6 @@ import { TemplateLibrary } from '../../src/app/template-library.ts'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { z } from 'zod'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { defaults as stageDefaults } from '../../src/app/stages.ts'
 import type { Api, ApiResponse, RouteParams } from '../../src/app/api.ts'
 import { SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, builtInPart, builtInParts, composePrompt, composeSkill, defaultPrompts,
   environmentSection, policySection, promptParts } from '../../src/app/prompts.ts'
@@ -91,7 +90,6 @@ export interface PanelServer {
   joined?: Record<string, string>; joining?: Record<string, string>
   joinError?: string
   settings: Settings; revisions: Record<string, number>
-  stages: ApiResponse<'GET workflows/stages'>
   prompts: PromptsView
   tickets: { open: TicketRow[]; ended: TicketRow[] }; ticketDetails: Record<string, TicketPageView>
   threads: ThreadRow[]
@@ -260,7 +258,6 @@ function initial(): PanelServer {
       accounts: { repository: 'acme/widgets', agent: 'agent-bot', feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
         name: 'Widgets Bot' } } },
     settings, revisions: { policy: 3, eval: 1, executor: 0 },
-    stages: { defaults: stageDefaults, revision: 0, overrides: {}, history: [{ revision: 0, savedAt: '' }], teamNames: [] },
     prompts: { masterId: 'master', sections: TEAM_SECTIONS, skillName: SKILL_NAME.source, builtin: ['feishu', 'github'],
       skillPrefix: SKILL_PREFIX, revision: 0, current: { ...defaults, config: defaultPrompts() },
       defaults: defaultPrompts(), parts: Object.entries(builtInParts()).map(([key, part]) => ({ key, ...part, base: builtInBase(part.text) })),
@@ -311,12 +308,13 @@ function catalog() {
 
 const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET workflow-runs': { query: ['active', 'offset'], answer: () => ({ items: [], more: false }) },
+  'PUT workflows/default': { body: true, answer: ({ body }) => catalog().setDefault(body.reference, body.expected, body.generation) },
   'GET workflows': { answer: () => catalog().view() },
   'GET workflows/drafts': { answer: () => catalog().drafts() },
   'GET workflows/drafts/:id': { answer: ({ params }) => catalog().draft(params.id) },
   'POST workflows/drafts': { body: true, answer: ({ body: b }) => catalog().saveDraft(b.scope, b.generation, b.source, b.draftId, b.revision) },
   'POST workflows': { body: true, answer: ({ body }) => catalog().process(body).catch(e => refuse(400, e.message)) },
-  'GET issues/:id/workflow': { query: ['run'], answer: () => server.workflow ?? refuse(404, 'Workflow not found') },
+  'GET issues/:id/workflow': { query: ['run'], answer: () => server.workflow ?? { library: catalog().options(), history: [], run: undefined } },
   'POST issues/:id/workflow': { body: true, answer: () => ({ ok: true }) },
   'GET issues': { query: ['q', 'state', 'offset'], answer: () => server.issueList ?? ({ items: [], more: false }) },
   'GET issues/sync/status': { answer: () => server.issueList?.sync ?? refuse(404, 'Sync not available') },
@@ -432,11 +430,6 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET models': { answer: () => ({ default: { provider: 'host', model: 'default' }, routableProviders: [], failures: [],
     groups: [{ id: 'worker-provider', name: 'Worker provider', models: [{ id: 'worker-model', name: 'Worker model',
       reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }] }) },
-  'GET workflows/stages': { query: ['revision'], answer: () => server.stages },
-  'PUT workflows/stages': { body: true, answer: ({ body }) => {
-    if (body.baseRevision !== server.stages.revision) return refuse(409, 'Version changed')
-    return server.stages = { ...server.stages, overrides: body.overrides, revision: body.baseRevision + 1 }
-  } },
   'GET prompts': { query: ['revision', 'offset'], answer: () => server.prompts },
   'PUT prompts': { body: true, answer: ({ body }) => {
     const { revision } = server.prompts

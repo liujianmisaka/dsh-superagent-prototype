@@ -15,7 +15,7 @@ function packaged(...parts: string[]): { path: string; text: string } {
   if (!text.trim()) throw new Error(`Empty packaged file: ${path}`)
   return { path, text }
 }
-function load(name: string) {
+export function load(name: string) {
   const { path, text } = packaged('skills', `dsh-superagent-${name}`, 'SKILL.md')
   const match = /^---\nname: ([^\n]+)\ndescription: ([^\n]+)\n---\n\n([\s\S]*)$/.exec(text)
   if (!match) throw new Error(`Invalid packaged skill: ${path}`)

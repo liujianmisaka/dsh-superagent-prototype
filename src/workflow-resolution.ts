@@ -51,7 +51,7 @@ export function lookup(resources: ResourceVersion[], kind: Resource['kind'], ref
 export const referenceOf = (v: ResourceVersion) => v.scope + ':' + v.resource.id + '@' + v.revision
 export const unique = <T>(items: T[]) => [...new Set(items)]
 export const connections = (s: Step) => unique([...s.dependsOn, ...('input' in s ? Object.values(s.input)
-  .filter(i => !i.from.startsWith('$input.')).map(i => i.from) : [])])
+  .map(i => i.from) : [])])
 
 export function resolveSpec(reference: string, get: (reference: string) => Spec) {
   function inherit(key: string, stack: Spec[]): Spec {
@@ -60,7 +60,7 @@ export function resolveSpec(reference: string, get: (reference: string) => Spec)
     const parent = current.extends ? inherit(current.extends, [...stack, current]) : undefined
     const steps = (current.steps ?? parent?.steps ?? []).map(s => ({ ...s, dependsOn: connections(s) }))
     return { ...current, parallelism: current.parallelism ?? parent?.parallelism ?? 2,
-      roles: { ...parent?.roles, ...current.roles }, modules: { ...parent?.modules, ...current.modules },
+      roles: { ...parent?.roles, ...current.roles },
       steps: applyPatches(steps, current.patches) }
   }
   return inherit(reference, [])

@@ -5,8 +5,6 @@ import type { GitlabTarget } from './gitlab-client.ts'
 import type { JiraChange, JiraAccounts } from './jira-accounts.ts'
 import type { JiraTarget } from './jira-client.ts'
 import type { GithubTarget, AccountChange } from './github-accounts.ts'
-import type { WorkflowStages } from './stages.ts'
-import type { StageOverrides } from '../stages.ts'
 import type { PromptConfig, Prompts } from './prompts.ts'
 import type { PromptsView, StateView, TicketPageView } from './http.ts'
 import type { LibraryRequest, TemplateLibrary } from './template-library.ts'
@@ -43,6 +41,7 @@ export interface Api {
   'POST projects': { body: { name: string; path: string; ref: string; github?: GithubTarget; jira?: JiraTarget; gitlab?: GitlabTarget }; response: { id: string } }
   'PUT projects/limit': { body: { limit: number }; response: { limit: number } }
   'GET workflow-runs': { query: { active: 'yes' | 'all'; offset: number }; response: ReturnType<Workflows['recent']> }
+  'PUT workflows/default': { body: { reference: string; expected: string; generation: string }; response: ReturnType<TemplateLibrary['options']> }
   'GET workflows': { response: ReturnType<TemplateLibrary['view']> }
   'GET workflows/drafts': { response: ReturnType<TemplateLibrary['drafts']> }
   'GET workflows/drafts/:id': { response: ReturnType<TemplateLibrary['draft']> }
@@ -82,8 +81,6 @@ export interface Api {
   'POST policy-sync/:id': { response: { policy: unknown } }
   'POST setup/check': { response: { restarting: true } }
   'GET models': { response: ModelCatalog }
-  'GET workflows/stages': { query?: { revision?: number }; response: ReturnType<WorkflowStages['view']> }
-  'PUT workflows/stages': { body: { baseRevision: number; overrides: StageOverrides }; response: ReturnType<WorkflowStages['view']> }
   'GET prompts': { query?: { revision?: number; offset?: number }; response: PromptsView }
   'PUT prompts': { body: { config: PromptConfig; baseRevision: number }; response: { revision: number; context_delivery: Delivery } }
   'POST prompts/preview': { body: PromptConfig; response: ReturnType<Prompts['preview']> }

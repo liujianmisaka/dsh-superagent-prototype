@@ -52,12 +52,12 @@ function harness() {
   const control = new Control(broker)
   broker.observe(ctx)
   broker.registerWorkspace(target.workspace)
-  function worker(id:string, readOnly=false, child=false, project='demo', ticket:string|undefined=id) {
+  function worker(id:string, readOnly=false, child=false, project='demo', ticket:string|undefined=id, mcp?:string[]) {
     const agent = {id} as Agent
     const scope = createScope(ctx,agent)
     Object.assign(agent,{ctx:scope.ctx})
     agent.ctx.tools.restrict({allow:[]})
-    const detach = broker.attach(agent,{project,cwd:target.cwd,ticket,child,readOnly,active:()=>true})
+    const detach = broker.attach(agent,{project,cwd:target.cwd,ticket,child,readOnly,mcp,active:()=>true})
     agent.ctx.tools.guard(exec=>broker.check(agent,exec)?undefined:'Denied')
     return { agent, detach, tools:()=>ctx.tools.getAll(agent).map(d=>d.name),
       async call(name:string,args:unknown={}) {
@@ -201,6 +201,17 @@ it('separates projects, serializes calls, aborts queued requests and rechecks gr
     name:echo,agent,signal,arguments:{private:'sensitive'},
   } as ToolExecution,async()=>{ await run(); return {isError:false,content:[],value:null} })
   try {
+    const key = 'demo/'+echo
+    expect(broker.workflowTools('demo')).toContainEqual({key,access:'write'})
+    expect(broker.workflowTools('other')).toEqual([])
+    const denied = worker('denied',false,false,'demo','denied',[])
+    const limited = worker('limited',false,false,'demo','limited',[key])
+    const read = worker('read',true,false,'demo','read',[key])
+    expect(denied.tools()).toEqual([])
+    expect(read.tools()).toEqual([])
+    expect(limited.tools()).toEqual([echo])
+    expect(broker.check(denied.agent,{name:echo,agent:denied.agent,arguments:{}} as ToolExecution)).toBe(false)
+    denied.detach(); limited.detach(); read.detach()
     expect(other.tools()).toEqual([])
     expect(b.tools()).toEqual([echo])
     const start = Promise.withResolvers<void>(), done = Promise.withResolvers<void>()

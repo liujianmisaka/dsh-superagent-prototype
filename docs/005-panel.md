@@ -37,9 +37,9 @@ A human follow-up still owned by an Executor is marked **Delivered to Ticket**, 
 
 Ticket details show the originating Trigger, Decision and reason, scope and Policy version. Assignments and secondary details are folded below the immediate actions. **Retry** is available for failed Input delivery or a Ticket waiting for a person after a blocked or failed Report. Ended Tickets show outcomes such as **Pull request merged** or **Stopped by a person**.
 
-## Stage skills and collections
+## Workflow roles and skills
 
-In **Workflows**, choose **Project defaults** for project guidance and its revision history. In local profiles, open a role or step group under **Shared resources** to bind skills. GitHub profiles expose the project stage editor without local issue scheduling.
+In local and mixed project profiles, open **Workflows** to browse templates, choose a task for each step, review access and confirm an execution plan from an Issue. **Roles** shows instructions, access and skills used by each role. Assign skills to a single step when the shared role should stay unchanged.
 
 Open **Skill Manager → Collections** to group imported skills in a global or project scope and pin member versions. Select a role or module in the template editor to bind collections.
 

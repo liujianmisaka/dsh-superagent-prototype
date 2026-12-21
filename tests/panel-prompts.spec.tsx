@@ -9,45 +9,26 @@ import { server, promptVersion } from './fixtures/panel-server.ts'
 
 usePanel()
 
-it('moves stage defaults out of settings and preserves plugins and prompts on reset', async () => {
+it('uses only workflow and role management without loading legacy project rules', async () => {
   server.setup.local = true
-  at({ page: 'settings', query: { group: 'prompts' } })
+  at({ page: 'workflows' })
   await mount()
-  expect(text()).not.toContain('技能与插件')
-  await click(zh['tab.workflows'])
-  await click(zh['stageSkill.stages'])
-  expect(text()).toContain('dsh-superagent-stage-review')
-  await click(tab(zh['stageSkill.extend']))
-  await type(field<HTMLTextAreaElement>(zh['stageSkill.text']), 'Check Windows.')
-  expect(text()).toContain('Review the actual diff')
-  await click(tab(zh['stageSkill.replace']))
-  expect(text()).not.toContain('Review the actual diff')
-  await click(zh.save)
-  expect(server.stages.overrides.review).toEqual({ mode: 'replace', content: 'Check Windows.' })
-  await click(zh['stageSkill.reset'])
-  await click(zh.save)
-  expect(server.stages.overrides).toEqual({})
+  await click('角色管理')
+  await click('流程管理')
+  expect(text()).not.toMatch(/项目规则|项目通用要求|阶段技能|项目默认规则/)
+  expect(server.requests.some(r=>r.path==='workflows/stages')).toBe(false)
   expect(server.prompts.revision).toBe(0)
-  expect(server.requests.filter(r => r.path === 'workflows/stages' && r.body).map(r => Object.keys(r.body!))).toEqual([
-    ['overrides', 'baseRevision'], ['overrides', 'baseRevision'],
-  ])
 })
-it('keeps stage editing available to GitHub profiles', async () => {
-  at({ page: 'workflows' })
-  await mount()
-  expect(text()).toContain('dsh-superagent-stage-review')
-  expect(text()).not.toContain('发布新版本')
-})
-it('edits structured skill bindings in a role or module draft without publishing', async () => {
+it('edits structured skill bindings in a role draft without publishing', async () => {
   server.setup.local = true
   at({ page: 'workflows' })
   await mount()
-  await click('高级配置')
+  await click('高级配置 · 编辑源码')
   const editor = field<HTMLTextAreaElement>('YAML / JSON')
-  await type(editor, 'apiVersion: 2\nkind: Module\nid: scope\nsteps: []')
+  await type(editor, 'apiVersion: 2\nkind: Role\nid: scope\naccess: read\ninstructions: Analyze')
   await click(all('.dt-resource .dt-card input[type="checkbox"]')[0]!)
   expect(editor.value).toContain('analysis')
-  await type(editor, JSON.stringify({ kind: 'Role', skills: ['analysis'] }))
+  await type(editor, JSON.stringify({ apiVersion: 2, kind: 'Role', id: 'analyst', access: 'read', instructions: 'Analyze', skills: ['analysis'] }))
   await click(all('.dt-resource .dt-card input[type="checkbox"]')[0]!)
   expect(JSON.parse(editor.value).skills).toEqual([])
   expect(server.requests.some(r => r.body)).toBe(false)

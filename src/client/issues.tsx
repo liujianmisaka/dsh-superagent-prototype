@@ -50,7 +50,7 @@ function Paging({ offset, more, move }: { offset: number; more: boolean; move: (
 }
 
 const labels = {
-  none: ['未派发', 'Not dispatched'], pending: ['评估中', 'Evaluating'], planning: ['规划中', 'Planning'],
+  none: ['未派发', 'Not dispatched'], pending: ['评估中', 'Evaluating'],
   approval: ['待审批', 'Approval'], running: ['执行中', 'Running'], queued: ['排队中', 'Queued'],
   paused: ['已暂停', 'Paused'], completed: ['已完成', 'Completed'], failed: ['失败', 'Failed'],
   blocked: ['受阻', 'Blocked'], attention: ['待处理', 'Needs input'], cancelled: ['已取消', 'Cancelled'],
@@ -59,7 +59,7 @@ const labels = {
 export function AgentStatus({ agent, zh }: { agent: ApiResponse<'GET issues'>['items'][number]['agent']; zh: boolean }) {
   if (!agent || !labels[agent]) return <span>—</span>
   return <Badge tone={agent === 'completed' ? 'success' : ['attention','approval','paused'].includes(agent) ? 'warn'
-    : ['blocked','failed'].includes(agent) ? 'error' : ['running','pending','planning','queued'].includes(agent) ? 'info' : 'muted'}>
+    : ['blocked','failed'].includes(agent) ? 'error' : ['running','pending','queued'].includes(agent) ? 'info' : 'muted'}>
     {labels[agent][zh ? 0 : 1]}</Badge>
 }
 
