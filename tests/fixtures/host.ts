@@ -185,7 +185,7 @@ export async function startRuntime(seed?: (store: Store) => void, localRepositor
       const sessionTools = new Map<string, RegisteredTool>()
       tools.set(sessionId, sessionTools)
       const register = (tool: RegisteredTool) => { sessionTools.set(tool.name, tool); return () => sessionTools.delete(tool.name) }
-      agentCtx.reflect.provide('tools', { register, get: () => undefined, restrict: vi.fn(() => () => {}), guard: vi.fn(() => () => {}) })
+      agentCtx.reflect.provide('tools', { register, include: vi.fn(() => () => {}), get: () => undefined, restrict: vi.fn(() => () => {}), guard: vi.fn(() => () => {}) })
       agentCtx.reflect.provide('skills', { register: vi.fn(() => () => {}) })
       agentCtx.reflect.provide('systemPrompt', { section: vi.fn(() => () => {}) })
       const inbox = { nextTurn: [] as UserMessage[], nextStep: [] as UserMessage[],

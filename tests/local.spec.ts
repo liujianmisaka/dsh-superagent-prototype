@@ -1,3 +1,8 @@
+import { Broker } from '../packages/dsh-mcp-manager/src/broker.ts'
+import { Service } from '../packages/dsh-mcp-manager/src/catalog.ts'
+import { defaults } from '../packages/dsh-mcp-manager/src/config.ts'
+import type { ToolDefinition,ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { execFileSync } from 'node:child_process'
 import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -175,3 +180,30 @@ it('records drafts, dispatches once, sends acknowledgements and returns local co
   runtime.store.saveSettings(settings)
   expect((await mutate('denied', { ...send, revision: 4 })).status).toBe(409)
 }, 30000)
+
+it('binds optional MCP to the actual project and read-only Worker, with live directory and ticket checks',async()=>{
+  const broker = new Broker(':memory:')
+  const service = new Service('native:test','test','')
+  const read = 'mcp__test__read'
+  const write = 'mcp__test__write'
+  for (const name of [read,write]) service.native.set(name,{name} as ToolDefinition)
+  service.policies.set('',{...defaults,enabled:true,mode:'shared',tools:{[read]:'read',[write]:'write'}})
+  broker.save(service)
+  host.ctx.provide('superagentMcp',broker)
+  try {
+    const ticket = await assigned('auto','分析现状')
+    const worker = 'worker-'+ticket.id
+    const agent = host.agents.get(worker)! as unknown as Agent
+    const guard = vi.mocked(agent.ctx.tools.guard).mock.calls[0]![0]
+    const check = (name:string)=>guard({name,agent} as ToolExecution)
+    expect(broker.workspaces.get(host.runtime.masterId)?.root).toBe(root)
+    expect(check(read)).toBeUndefined()
+    expect(check(write)).toMatch(/MCP/)
+    host.directories.set(worker,join(root,'foreign'))
+    expect(check(read)).toBeTruthy()
+    host.directories.set(worker,root)
+    await host.runTool(worker, 'orchestrator_report',{state:'ready',summary:'No changes'})
+    await host.runtime.idle()
+    expect(check(read)).toBeTruthy()
+  } finally { await broker.shutdown() }
+},30000)

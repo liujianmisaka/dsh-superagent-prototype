@@ -1,5 +1,7 @@
 /** Lifecycle, prompt/tool/skill decoration, message delivery, and budget retry tracking for orchestrator and worker DSH sessions. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '../../packages/dsh-mcp-manager/src/broker.ts'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { scopeParentOf } from '@deepseek-ai/dsh-scope'
@@ -105,7 +107,34 @@ export class Sessions {
     }
   }
   private readonly agentDelivery: AgentDelivery
-  /** Decorated agents mapped to their registered disposers and skill scope until the agent is disposed or `Sessions.dispose()` runs. */
+  private readonly mcp = new Map<Agent,Context['superagentMcp']>()
+  private isMcp(name: string) {
+    return name.startsWith('mcp__') || ['list_mcp_resources','list_mcp_resource_templates','read_mcp_resource'].includes(name)
+  }
+  private denyMcp(agent: Agent, execution: ToolExecution) {
+    if (this.isMcp(execution.name) && !this.mcp.get(agent)?.check(agent,execution)) return 'MCP tool not authorized for this session'
+  }
+  private bindMcp(agent: Agent, readOnly: boolean, ticket?: string, child = false) {
+    const host = this.host
+    const subscription = this.ctx.inject(['superagentMcp'], scope => {
+      const service = scope.superagentMcp
+      const expected = ticket ? host.store.tickets.get(ticket)?.execution?.directory : host.projectRoot
+      const release = service.attach(agent, { project: host.masterId, ticket, readOnly, child, cwd: expected ?? this.directory.get(agent.session),
+        active: () => {
+          if (host.closing() || !this.bindings.has(agent)) return false
+          const current = ticket && host.store.tickets.get(ticket)
+          if (ticket && (!current || !liveTicket(current) || expected !== current.execution?.directory)) return false
+          return !this.directory.host(agent.session) && (!expected || sameDirectory(this.directory.get(agent.session),expected))
+        } })
+      this.mcp.set(agent, service)
+      scope.effect(() => () => {
+        if (this.mcp.get(agent) === service) this.mcp.delete(agent)
+        release()
+      })
+    })
+    return () => { this.mcp.delete(agent); void subscription.dispose() }
+  }
+  /** Agent contributions live until session disposal or runtime shutdown. */
   private readonly bindings = new Map<Agent, SessionBinding>()
   private readonly retryHealth = new RetryHealth()
   private readonly ctx: Context
@@ -183,6 +212,7 @@ export class Sessions {
     }
     await initializeRoleModel(ctx, result.agent, role === 'orchestrator' ? settings.eval.model : workflow ? workflow.model : settings.executor.model)
     await this.decorate(result.agent)
+    await this.mcp.get(result.agent)?.prepare(result.agent)
     const readOnly = workflow?.role.access === 'read' || this.ticketOf(result.agent)?.execution?.mode === 'read-only'
     ctx.permissionPresets.set(result.agent.session, readOnly ? 'read-only' : 'danger-full-access')
     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
@@ -309,7 +339,7 @@ export class Sessions {
     for (const tool of host.tools(agent, ticket)) register(tool.name, tool.description, tool.schema, tool.execute)
     if (master) {
       binding.disposers.push(agent.ctx.tools.restrict({ allow: ['skill', process.platform === 'win32' ? 'pwsh' : 'bash', 'read', 'read_image', 'job_output', 'job_list', 'job_kill'] }),
-        agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
+        this.bindMcp(agent, true), agent.ctx.tools.guard(execution => this.denyMcp(agent, execution) ?? noWait(execution, () => this.routed(agent))))
     } else {
       // An Executor Session keeps the profile's work tools it has, which DSH requires to be known; its own tools are not masked.
       binding.disposers.push(...this.workOnly(agent, ticket!.id, binding.workflow))
@@ -334,18 +364,20 @@ export class Sessions {
    * (see the executor). Read inherited tools through the parent scope, which includes the preset's tools. The global view
    * misses preset tools; the agent's own view also includes local tools such as subagent, which restrict refuses to name.
    */
-  private workOnly(agent: Agent, ticketId: string, workflow?: WorkflowBinding): (() => void)[] {
+  private workOnly(agent: Agent, ticketId: string, workflow?: WorkflowBinding, child = false): (() => void)[] {
     const store = this.host.store
     const parent = scopeParentOf(agent)
     const executionRoot = store.tickets.get(ticketId)?.execution
     const readOnly = workflow?.role.access === 'read' || executionRoot?.mode === 'read-only'
     const tools = readOnly ? ['read', 'read_image', 'glob', 'grep', 'skill'] : WORK_TOOLS
     const allow = tools.filter(name => agent.ctx.tools.get(name, parent))
-    return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(execution => {
+    return [agent.ctx.tools.restrict({ allow }), this.bindMcp(agent, readOnly, ticketId, child), agent.ctx.tools.guard(execution => {
+      const denial = this.denyMcp(agent, execution)
+      if (denial) return denial
       if (managementTool(execution.name)) return 'Only the project main agent can manage workflows and query issues or the skill library'
       if (workflow && execution.name.startsWith('orchestrator_') && !['orchestrator_read', 'orchestrator_report'].includes(execution.name))
         return 'Workflow tickets only read stage resources and report results'
-      if (readOnly && ![...tools, 'orchestrator_read', 'orchestrator_report', 'orchestrator_ack', 'orchestrator_trigger_handback'].includes(execution.name))
+      if (readOnly && !this.isMcp(execution.name) && ![...tools, 'orchestrator_read', 'orchestrator_report', 'orchestrator_ack', 'orchestrator_trigger_handback'].includes(execution.name))
         return 'Read-only execution'
       if (this.host.projectRoot && executionRoot && (this.directory.host(agent.session) ||
           !sameDirectory(this.directory.get(agent.session), executionRoot.directory)))
@@ -367,7 +399,9 @@ export class Sessions {
     }
     const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
     if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId, this.workflowFor(this.host.store.tickets.get(ticketId))), subagent: true })
+    const binding: SessionBinding = { disposers: [], subagent: true }
+    this.bindings.set(agent, binding)
+    binding.disposers.push(...this.workOnly(agent, ticketId, this.workflowFor(this.host.store.tickets.get(ticketId)), true))
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {

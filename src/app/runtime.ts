@@ -232,6 +232,10 @@ export class Runtime extends Service implements SourceHost {
         this.disposers.push(sources.register(this.issues.kind()))
       }
       const path = machine.localRepository
+      const mcp = ctx.inject(['superagentMcp'], scope => {
+        scope.effect(() => scope.superagentMcp.registerWorkspace({ id: masterId, title: project?.name ?? path ?? masterId, root: path }))
+      })
+      this.disposers.push(() => { void mcp.dispose() })
       const registration = ctx.inject(['skillManager'], scope => {
         skillManager = scope.skillManager
         scope.effect(() => () => { skillManager = undefined })

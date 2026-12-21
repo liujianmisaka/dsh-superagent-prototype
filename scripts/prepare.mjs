@@ -5,9 +5,10 @@ import { join } from 'node:path'
 
 const [mode, argument] = process.argv.slice(2)
 const stamp = 'node_modules/.dsh-superagent-build.json'
+const mcp = 'packages/dsh-mcp-manager'
 const skill = 'packages/dsh-skill-manager'
 const outputs = ['lib/index.js', 'lib/client.js', 'lib/github-watch.js', 'lib/feishu-watch.js',
-  skill + '/lib/index.js', skill + '/lib/client.js']
+  mcp + '/lib/index.js', mcp + '/lib/client.js', skill + '/lib/index.js', skill + '/lib/client.js']
 const text = path => readFileSync(path, 'utf8')
 function nonempty(path) {
   const stats = statSync(path, { throwIfNoEntry: false })
@@ -42,14 +43,14 @@ function inspect() {
   const valid = installed(pkg)
   const needsInstall = !valid || (old ? old.deps !== deps :
     !existsSync(lock) || text(lock).replaceAll('\r\n', '\n') !== text('pnpm-lock.yaml').replaceAll('\r\n', '\n'))
-  const source = digest(['tsdown.config.ts', 'tsconfig.json', skill + '/package.json',
-    ...files('src'), ...files('packages/panel-ui'), ...files(skill + '/src')])
+  const source = digest(['tsdown.config.ts', 'tsconfig.json', mcp + '/package.json', skill + '/package.json',
+    ...files('src'), ...files('packages/panel-ui'), ...files(mcp + '/src'), ...files(skill + '/src')])
   const key = deps + source
   if (mode === 'check' && needsInstall) return { action: 'install', manager: pkg.packageManager, key }
   if (!valid) throw Error('依赖仍不完整，请检查 pnpm 安装输出、开发依赖和锁文件。')
   const complete = outputs.every(nonempty)
   // tsdown also emits shared chunks with generated names. A missing chunk must trigger a build.
-  const artifacts = complete ? digest([...files('lib'), ...files(skill + '/lib')].filter(p => p.endsWith('.js'))) : ''
+  const artifacts = complete ? digest([...files('lib'), ...files(mcp + '/lib'), ...files(skill + '/lib')].filter(p => p.endsWith('.js'))) : ''
   if (mode === 'built') {
     if (argument !== key) throw Error('构建期间源码或依赖发生变化，请重新启动。')
     if (!complete) throw Error('构建后仍缺少插件文件，请检查 pnpm build 的输出。')

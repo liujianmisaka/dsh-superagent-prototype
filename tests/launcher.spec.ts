@@ -21,11 +21,11 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
     root = mkdtempSync(join(tmpdir(), '启动 测试 '))
     home = join(root, 'home')
     script = join(root, 'scripts/dsh-superagent.ps1')
-    for (const dir of ['home', 'scripts', 'src', 'packages/dsh-skill-manager/src', 'packages/panel-ui'])
+    for (const dir of ['home', 'scripts', 'src', 'packages/dsh-skill-manager/src','packages/dsh-mcp-manager/src', 'packages/panel-ui'])
       mkdirSync(join(root, dir), { recursive: true })
     for (const file of ['dsh-superagent.ps1','prepare.mjs','profile.mjs','harness.mjs'])
       copyFileSync(join(import.meta.dirname, '../scripts', file), join(root, 'scripts', file))
-    for (const name of ['tsconfig.json','tsdown.config.ts','packages/dsh-skill-manager/package.json','pnpm-workspace.yaml','pnpm-lock.yaml'])
+    for (const name of ['tsconfig.json','tsdown.config.ts','packages/dsh-skill-manager/package.json','packages/dsh-mcp-manager/package.json','pnpm-workspace.yaml','pnpm-lock.yaml'])
       writeFileSync(join(root, name), '{}')
     writeFileSync(join(root, 'package.json'), JSON.stringify({ packageManager: 'pnpm@11.7.0', devDependencies: { '@deepseek-ai/dsh': '1.0.0' } }))
     writeFileSync(join(root, 'scripts/lan.mjs'), "console.log(process.argv[2] ?? '10.1.2.3')")
@@ -51,7 +51,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
       "  fs.copyFileSync('fake.cjs', 'node_modules/@deepseek-ai/dsh/lib/bin.js')",
       "  fs.writeFileSync('node_modules/@deepseek-ai/dsh/package.json', JSON.stringify({version:'1.0.0'}))",
       "} else if (command === 'build') {",
-      "  for (const dir of ['lib','packages/dsh-skill-manager/lib']) {",
+      "  for (const dir of ['lib','packages/dsh-skill-manager/lib','packages/dsh-mcp-manager/lib']) {",
       "    fs.mkdirSync(dir,{recursive:true})",
       "    for(const name of ['client','index','github-watch','feishu-watch','chunk']) fs.writeFileSync(dir+'/'+name+'.js','ok')",
       "  }",
@@ -73,7 +73,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
       "} else if (args[0] === 'plugin') {",
       "  const link=args.at(-1), target=link.slice(5), pkg=JSON.parse(fs.readFileSync(manifest,'utf8'))",
       "  if(!link.startsWith('link:') || link.includes('\\\\') || !path.isAbsolute(target)) process.exit(4)",
-      "  const plugin=target.endsWith('dsh-skill-manager') ? 'dsh-skill-manager' : 'dsh-superagent'",
+      "  const plugin=target.endsWith('dsh-mcp-manager') ? 'dsh-mcp-manager' : target.endsWith('dsh-skill-manager') ? 'dsh-skill-manager' : 'dsh-superagent'",
       "  if(fs.existsSync(path.join(checkout,'fail-'+plugin))) process.exit(5)",
       "  fs.mkdirSync(path.join(dir,'node_modules'),{recursive:true})",
       "  const dest=path.join(dir,'node_modules',plugin)",
@@ -93,7 +93,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
     const profile = ['--profile', 'superagent-projects']
     expect(launch()).toEqual([...profile, '--no-open'])
     expect(log().slice(0, 2)).toEqual(['install --frozen-lockfile', 'build'])
-    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(2)
+    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(3)
     const original = readFileSync(patch(), 'utf8') + '\n'
     writeFileSync(patch(), original)
     expect(ok('init', '-MultiProject')).toContain('跳过初始化')
@@ -105,7 +105,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
     expect(log().filter(line => line.includes('--dump-config') || line === 'build' || line.startsWith('install '))).toHaveLength(3)
     expect(readFileSync(patch(), 'utf8')).toBe(original)
     ok('install-skills', '-MultiProject')
-    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(2)
+    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(3)
   }, 45000)
 
   it('rebuilds on changed sources or missing chunks and reinstalls only for dependency changes or missing tools', () => {
@@ -152,7 +152,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
       PATH:root+';'+process.env.PATH }), encoding:'utf8',timeout:20000 })
     expect(result.status, result.stdout + result.stderr).toBe(0)
     expect(log()).not.toContain('global')
-    expect(log().filter(line=>line.startsWith('plugin '))).toHaveLength(2)
+    expect(log().filter(line=>line.startsWith('plugin '))).toHaveLength(3)
   }, 30000)
 
   it('refuses concurrent preparation before installing dependencies or touching profiles', () => {
@@ -181,7 +181,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
     expect(readFileSync(patch(), 'utf8')).toBe(original)
     expect(readFileSync(join(state, 'keep'), 'utf8')).toBe('original')
     expect(log().filter(line => line.includes('--dump-config'))).toHaveLength(1)
-    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(3)
+    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(4)
     expect(log().filter(line => line.endsWith('/dsh-skill-manager'))).toHaveLength(2)
   }, 30000)
 
@@ -197,10 +197,10 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
     unlinkSync(join(dir, 'node_modules/dsh-skill-manager'))
     ok('start', '-MultiProject')
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
-      ...pkg, dsh: { profile: { bundles: ['custom-plugin', 'dsh-skill-manager', 'dsh-superagent'] } },
+      ...pkg, dsh: { profile: { bundles: ['custom-plugin', 'dsh-skill-manager', 'dsh-superagent', 'dsh-mcp-manager'] } },
     })
     expect(readFileSync(patch(), 'utf8')).toBe(original)
-    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(3)
+    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(4)
     expect(log().at(-2)).toContain('/dsh-skill-manager')
     pkg.dependencies['dsh-superagent'] = 'link:' + home
     writeFileSync(file, JSON.stringify(pkg))
@@ -224,7 +224,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell launcher', () => {
     ok('start', '-MultiProject')
     expect(JSON.parse(readFileSync(patch(), 'utf8'))[1].config.multiProject).toBe(true)
     expect(log().filter(line => line.includes('--dump-config'))).toHaveLength(1)
-    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(4)
+    expect(log().filter(line => line.startsWith('plugin '))).toHaveLength(6)
   }, 30000)
 
   it('uses the caller directory for single-project paths, leaving settings unchanged on conflicting inputs', () => {

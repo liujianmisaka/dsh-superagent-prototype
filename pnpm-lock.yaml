@@ -72,6 +72,15 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))
+      '@deepseek-ai/dsh-mcp-client':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(e770a2c6e54e6bd0af44d440704f41d6)
+      '@deepseek-ai/dsh-mcp-manager':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(@deepseek-ai/cordis-plugin-loader@1.2.1)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-credentials@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-launch-environment@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-mcp-client@0.3.0-rc.4(e770a2c6e54e6bd0af44d440704f41d6))(@deepseek-ai/dsh-tools@0.3.0-rc.4(a38c08e13890cf2a7acab6e22d54e762))(@deepseek-ai/dsh-typert-protocol@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-util-values@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))
+      '@deepseek-ai/dsh-mcp-resources':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(2ffcb4b32ded0550e6fed942f5eadc61)
       '@deepseek-ai/dsh-permission-presets':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(0b0320abf86a3c37eb8926af7d02df74)
@@ -132,6 +141,9 @@ importers:
       jsdom:
         specifier: 29.1.1
         version: 29.1.1
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
       marked:
         specifier: 18.4.2
         version: 18.4.2
@@ -141,6 +153,9 @@ importers:
       react-dom:
         specifier: 18.3.1
         version: 18.3.1(react@18.3.1)
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
       tsdown:
         specifier: 0.22.14
         version: 0.22.14(typescript@6.0.3)
@@ -4803,6 +4818,9 @@ packages:
 
   json-schema-traverse@1.0.0:
     resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
+
+  jsonc-parser@3.3.1:
+    resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
   jwa@2.0.1:
     resolution: {integrity: sha512-hRF04fqJIP8Abbkq5NKGN0Bbr3JxlQ+qhZufXVr0DvujKy93ZCbXZMHDL4EOtodSbCWxOqR8MS1tXA5hwqCXDg==}
@@ -11691,6 +11709,8 @@ snapshots:
       ts-algebra: 2.0.0
 
   json-schema-traverse@1.0.0: {}
+
+  jsonc-parser@3.3.1: {}
 
   jwa@2.0.1:
     dependencies:

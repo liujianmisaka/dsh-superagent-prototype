@@ -1,0 +1,22 @@
+.mc-root {height:100%}
+.mc-root main {max-width:1160px;margin:auto;display:grid;gap:14px;overflow-wrap:anywhere}
+.mc-root :is(main,article,fieldset,details) {min-width:0}
+.mc-root :is(h1,p,fieldset,pre) {margin:0}
+.mc-root h1 {font-size:23px;font-weight:650}
+.mc-root :is(small,p,summary) {color:var(--wb-muted);font-size:13px}
+.mc-root :is(article,fieldset) {display:grid;gap:14px}
+.mc-root article {padding:16px;border:1px solid var(--wb-line);border-radius:12px}
+.mc-root fieldset {border:none;padding:0}
+.mc-root :is(details[open],pre) {padding:12px;border-radius:8px;background:var(--wb-tint)}
+.mc-root details[open]>*+* {margin-top:9px}
+.mc-root pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.mc-root :where(button,select,textarea,input:not([type=checkbox])) {font:inherit;font-size:13px;background:var(--wb-bg);color:inherit;border:1px solid var(--wb-line);padding:6px 10px;max-width:100%;min-width:0;border-radius:7px}
+.mc-root :is(button,summary,select) {cursor:pointer}
+.mc-root button:hover {background:var(--wb-hover)}
+.mc-root :disabled {opacity:.6;cursor:default}
+.mc-root button.primary {color:white;background:#295fc8;border-color:transparent}
+.mc-root input[type=number] {width:72px}
+.mc-root textarea {width:100%;font-family:monospace;resize:vertical}
+.mc-root [role=status]:empty {display:none}
+.mc-root [role=status] {position:sticky;top:0;background:var(--wb-tint);padding:10px;border-radius:8px}
+@container workbench (max-width:650px){.mc-root article {padding:10px}.mc-root h1 {font-size:20px}.mc-root main {gap:10px}}

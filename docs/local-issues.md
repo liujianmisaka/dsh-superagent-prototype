@@ -19,9 +19,10 @@ For a single project, provide the Git working tree root with at least one commit
 ```
 
 - The launcher keeps the exact pnpm release pinned in `package.json` under `.artifacts/pnpm-<version>`. It uses npm to download that copy, with Corepack or pnpm as a fallback. First use may require network access. The same private entry point handles builds, dependency installation and Harness plugin operations, even when a different pnpm is on PATH. No global installation is changed.
-- It installs missing or changed dependencies with `pnpm install --frozen-lockfile`. The first run with this launcher builds both plugins with `pnpm build`. Later starts compare source, shared UI, build settings, dependency files and generated JavaScript against the last successful build in `node_modules/.dsh-superagent-build.json`. An up-to-date profile can start without fetching packages.
+- It installs missing or changed dependencies with `pnpm install --frozen-lockfile`. The first run with this launcher builds all three plugins with `pnpm build`. Later starts compare source, shared UI, build settings, dependency files and generated JavaScript against the last successful build in `node_modules/.dsh-superagent-build.json`. An up-to-date profile can start without fetching packages.
 - Use `init` instead of `start` to prepare only. Both commands save new settings before registering plugins and repair missing local links or bundle registrations on subsequent runs. If a plugin operation fails, resolve the reported problem and repeat the command. Windows links use `link:D:/path/to/checkout` so pnpm treats them as local paths.
 - A recognized, empty Harness Web template left by an earlier failed setup can be completed with the original arguments. For a custom profile name, repeat `init` with `-ProfileName`. If the profile is unrecognized, points at a different installation, or your data directory has no matching configuration, check `DSH_HOME`, the profile name and backups. Keep the state directory intact.
+- [MCP Manager](../packages/dsh-mcp-manager/README.md) has its own sidebar entry. New services and tools start disabled. Review them on the host before authorizing Workers. Existing Linux profiles can add the new plugin with the MCP Manager link command below, substituting their profile name.
 - `status` does not install, build or initialize anything. `install-skills` still adds the independent Skill Manager to an existing profile.
 
 The PowerShell launcher defaults to `~/.dsh-superagent` to keep SuperAgent separate from DeepSeek Desktop. It links this checkout under `profiles/superagent-local` and stores the database and worktrees under `state/superagent-local` within that home. Configure your model separately on first use.
@@ -205,6 +206,7 @@ pnpm exec dsh --profile superagent-local --from-default-profile web --dump-confi
 pnpm exec dsh plugin --profile superagent-local add "link:$PWD"
 # Optional independent skill manager
 pnpm exec dsh plugin --profile superagent-local add "link:$PWD/packages/dsh-skill-manager"
+pnpm exec dsh plugin --profile superagent-local add "link:$PWD/packages/dsh-mcp-manager"
 ```
 
 Set the profile's `cordis.patch.yml` to the following, using absolute paths appropriate to the host.

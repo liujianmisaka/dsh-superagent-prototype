@@ -22,6 +22,8 @@
   "include": [
     "packages/dsh-skill-manager/src/**/*.ts",
     "packages/dsh-skill-manager/src/**/*.tsx",
+    "packages/dsh-mcp-manager/src/**/*.ts",
+    "packages/dsh-mcp-manager/src/**/*.tsx",
     "src/**/*.ts",
     "src/**/*.tsx",
     "tests/**/*.ts",

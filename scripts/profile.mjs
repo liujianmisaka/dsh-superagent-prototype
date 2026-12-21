@@ -10,6 +10,7 @@ const root = resolve(import.meta.dirname, '..')
 const plugins = new Map([
   ['dsh-superagent', root],
   ['dsh-skill-manager', join(root, 'packages/dsh-skill-manager')],
+  ['dsh-mcp-manager', join(root, 'packages/dsh-mcp-manager')],
 ])
 const read = file => readFileSync(file, 'utf8')
 const same = (a, b) => !relative(realpathSync.native(a), realpathSync.native(b))

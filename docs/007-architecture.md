@@ -484,7 +484,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/jira-issues.spec.ts` | Jira membership, scoped searches, identity and incremental cache tests |
 | `tests/github-issues.spec.ts` | Snapshot persistence, freshness, access control, pagination and scheduler regressions |
 | `tests/projects.spec.ts` | Multi-project isolation, scheduling and persistence |
+| `tests/panel-mcp.spec.tsx` | MCP management panel selection, import and grant confirmations |
 | `tests/panel-skills.spec.tsx` | Standalone skill panel, filters, import selection, risk confirmations and scope changes |
+| `tests/mcp.spec.ts` | MCP discovery, server lifecycle, scoped permissions, call scheduling and audit |
 | `tests/skill-manager.spec.ts` | Independent skill discovery, package copies, revision policies and Harness provider integration |
 | `tests/workflow-template.spec.ts` | Template composition, publication, simulation and managed skill snapshots |
 | `tests/workflows.spec.ts` | Real Git workflow integration, approvals, recovery and isolation |

@@ -86,7 +86,7 @@ function Initialize-SuperagentCheckout {
     & $runtime $pnpm install --frozen-lockfile
     if ($LASTEXITCODE -ne 0) { throw '依赖安装失败。请检查网络、磁盘空间及 pnpm-lock.yaml 与 package.json 是否匹配，再重新运行启动命令。' }
   }
-  Write-Host '正在构建 SuperAgent 和技能管理插件…'
+  Write-Host '正在构建 SuperAgent、技能管理和 MCP 管理插件…'
   & $runtime $pnpm build
   if ($LASTEXITCODE -ne 0) { throw '构建失败。请根据上方 pnpm build 的错误修复后重试。' }
   & $runtime $helper built $plan.key | Out-Null
@@ -105,7 +105,7 @@ function Get-SuperagentProfile([string]$Mode) {
 
 function Repair-SuperagentPlugins($Plan) {
   foreach ($name in $Plan.missing) {
-    $target = if ($name -eq 'dsh-superagent') { $root } else { Join-Path $root 'packages/dsh-skill-manager' }
+    $target = if ($name -eq 'dsh-superagent') { $root } else { Join-Path $root "packages/$name" }
     $link = 'link:' + $target.Replace('\', '/')
     Write-Host "正在关联 $name …"
     Invoke-SuperagentDsh plugin --profile $ProfileName add $link
