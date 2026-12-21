@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { it, expect, afterEach, beforeEach, vi } from 'vitest'
@@ -55,6 +55,32 @@ async function assigned(environment: string, title = 'Fix typo') {
   await runtime.idle()
   return runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
 }
+
+it('previews only plain source in this checkout and the referenced ticket workspace', async () => {
+  const preview = (path: string, options = {}) => host.api('POST', 'source-preview', { path, ...options })
+  const ticket = await assigned('isolated')
+  const directory = ticket.execution!.directory
+  const file = join(directory, '代码 test.ts')
+  writeFileSync(file, 'let test = true')
+  expect(await preview('one.txt')).toMatchObject({ status: 200, body: { path: 'one.txt', text: 'original', workspace: false } })
+  expect(await preview(file.replaceAll('\\', '/'), { issue: 1 })).toMatchObject({ status: 200, body: { text: 'let test = true', workspace: true } })
+  expect(await preview('./代码 test.ts', { ticket: ticket.id })).toMatchObject({ status: 200, body: { path: '代码 test.ts', workspace: true } })
+  expect((await preview(file)).status).toBe(404)
+  expect((await preview(file, { ticket: 'other' })).status).toBe(404)
+  expect((await preview('one.txt', { root })).status).toBe(400)
+  const outside = join(host.directory, 'outside.txt')
+  writeFileSync(outside, 'private')
+  symlinkSync(host.directory, join(root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+  linkSync(outside, join(root, 'hardlink.txt'))
+  writeFileSync(join(root, 'credentials.json'), '{}')
+  writeFileSync(join(root, '.env.ts'), 'secret')
+  writeFileSync(join(root, 'binary.ts'), Buffer.from([0, 1]))
+  writeFileSync(join(root, 'huge.md'), 'a'.repeat(512 * 1024 + 1))
+  for (const path of [outside, '../one.txt', 'sub/../one.txt', '.git/config', 'escape/outside.txt', 'hardlink.txt',
+    'credentials.json', '.env.ts', 'binary.ts', 'huge.md', '//server/share/file.ts', 'one.txt:stream.txt']) {
+    expect(await preview(path), path).toEqual({ status: 404, body: { error: 'Source preview unavailable' } })
+  }
+}, 30000)
 
 it('groups router and isolated worker by project while keeping tool cwd private', async () => {
   const ticket = await assigned('isolated', '分析现状')

@@ -202,6 +202,58 @@ it('saves a draft separately from commenting and dispatching', async () => {
   expect(changes().map(r => r.body)).toMatchObject([{ action: { kind: 'comment', text: 'Note' } }, { action: { kind: 'send', environment: 'read-only', text: '', revision: 1 } }])
 })
 
+it('renders reports, messages and deliveries with section navigation, copying and a nested source viewer', async () => {
+  server.setup.local = true
+  const table = '| 维度 | Qt | MFC |\n|---|---|---|\n| 平台 | Linux | Windows |'
+  const body = ['# 分析', '', table, '', '## 示例', '', '```ts', 'const x = "<b>"', '```', '',
+    '[查看实现](src/a.ts#L2)', '', '# 结论', '已完成'].join('\n')
+  server.issue = { dispatch: 'idle', thread: 'local', issue: { id: 1, title: 'Test', state: 'open', body, revision: 1, updated: '2026-01-01' },
+    tickets: [{ id: 'ticket', title: 'Execution', summary: table, status: 'ready', environment: 'isolated', directory: '/work',
+      branch: 'test', base: undefined, deliveries: [{ head: 'delivery', summary: table }] }],
+    more: false, messages: [{ text: table, author: 'agent', id: 'reply', kind: 'reply', at: '2026-01-01', triggerId: null }], pending: false }
+  const writeText = vi.fn(async (_text: string) => {})
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  try {
+    at({ page: 'issues', id: '1' })
+    await mount()
+    expect(document.querySelectorAll('.dt-reader table')).toHaveLength(4)
+    expect(document.querySelector('.dt-code-group .hljs-keyword')?.textContent).toBe('const')
+    await click('复制代码')
+    expect(writeText).toHaveBeenCalledWith('const x = "<b>"\n')
+    await click('折叠 分析')
+    const section = document.querySelector<HTMLElement>('.dt-section-content')!
+    expect(section.hidden).toBe(true)
+    expect(section.textContent).not.toContain('已完成')
+    await click('示例')
+    expect(section.hidden).toBe(false)
+    expect(document.activeElement?.tagName).toBe('H2')
+    await click('全文阅读')
+    const reader = document.querySelector('.dt-reading-dialog')!
+    expect(reader.querySelectorAll('table')).toHaveLength(1)
+    expect(server.requests.some(r => r.path === 'source-preview')).toBe(false)
+    await click(reader.querySelector<HTMLElement>('.dt-source-link')!)
+    expect(server.requests.find(r => r.path === 'source-preview')?.body).toEqual({ issue: 1, path: 'src/a.ts' })
+    expect(document.querySelector('.dt-source-code code')?.textContent).toContain('return value')
+    expect(document.querySelector<HTMLElement>('.dt-line-mark')?.style.top).toBe('22px')
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect(document.querySelector('.dt-source-dialog')).toBeNull()
+    expect(reader.isConnected).toBe(true)
+    await click(reader.querySelector<HTMLElement>('.dt-modal-close')!)
+    expect(reader.isConnected).toBe(false)
+    expect(server.requests.some(r => r.path === 'issues/1' && r.method === 'POST')).toBe(false)
+  } finally { Reflect.deleteProperty(navigator, 'clipboard') }
+})
+
+it('renders Markdown in the ticket execution report and passes its ticket to the source viewer', async () => {
+  server.ticketDetails.t1!.summary = '## 执行结果\n\n[实现](src/app.ts:2)\n\n- [x] **验证**'
+  server.ticketDetails.t1!.assignments[0]!.report!.state = 'ready'
+  at({ page: 'execution', id: 't1' })
+  await mount()
+  expect(document.querySelector('.dt-reader li strong')?.textContent).toBe('验证')
+  await click('实现')
+  expect(server.requests.find(r => r.path === 'source-preview')?.body).toEqual({ ticket: 't1', path: 'src/app.ts' })
+})
+
 it('renders GitHub tables, tasks, code and expandable content safely alongside a single dispatch panel', async () => {
   server.setup.local = true
   server.projects = { current: 'default', accounts: [], limit: 3, running: 0, queued: 0, items: [

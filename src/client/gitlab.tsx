@@ -8,7 +8,7 @@ import type { StateView } from './api.ts'
 import { Button, Input, Tag } from './controls.tsx'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { errorText } from './text.ts'
-import { RepositoryMarkdown } from './github-markdown.tsx'
+import { Markdown } from './markdown-view.tsx'
 
 type Catalog = NonNullable<StateView['projects']>
 export function GitlabAccountsPanel({ projects }: { projects: Catalog }) {
@@ -203,7 +203,7 @@ export function GitlabDescription({ issue, project }: { issue: Issue; project: G
       {project.filters.assignedToMe && !gl.assigned && <div>{zh ? '仅可派发分配给当前账号的 Issue。' : 'Only issues assigned to this account can be dispatched.'}</div>}
       {missing.length > 0 && <div>{zh ? '缺少派发必需标签' : 'Missing dispatch labels'} · {missing.join(', ')}</div>}
     </div>}
-    <RepositoryMarkdown text={issue.body} url={gl.url} gitlab={project.site} />
+    <Markdown text={issue.body} url={gl.url} gitlab={project.site} />
     <small className="dt-hint">{zh ? 'GitLab 只读，派发和回复保存在本项目。' : 'Read-only GitLab. Dispatch and replies stay in this project.'}</small>
   </article>
 }

@@ -33,6 +33,7 @@ import { settingsView } from './views/settings.ts'
 import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
+import { previewRequest, sourcePreview } from './source-preview.ts'
 
 /** Invalid or conflicting project registration. */
 export class ProjectError extends Error {}
@@ -226,6 +227,12 @@ function routes(runtime: HttpHost): Routes {
       void provider.refresh(id, false, true)
       return provider.status(id)
     },
+    'POST source-preview': async ({ body }) => {
+      const request = previewRequest.parse(await body(16 * 1024))
+      const file = await sourcePreview(runtime, request).catch(() => undefined)
+      if (!file) throw new RouteError(404, 'Source preview unavailable')
+      return file
+    },
     'GET issues/:id/diff/:ticket/:head': ({ params }) => issues().diff(issueId.parse(params.id), params.ticket, params.head),
     'GET issues/:id': ({ params, query }) => issues().read(issueId.parse(params.id), offset.parse(query.offset)),
     'POST issues': async ({ body }) => issues().change(undefined, await body()),
@@ -339,6 +346,8 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         try {
           await runtime.ready
           if (req.method === 'GET' && url.pathname === STATUS_PATH) { json(res, 200, serviceStatus(runtime)); return }
+          if (url.pathname === '/orchestrator/api/source-preview' && !loopback && ctx.webServer.protocol !== 'https:' &&
+            req.socket?.remoteAddress !== address) throw new RouteError(403, 'Preview files on the host or use HTTPS')
           if (['/orchestrator/api/projects/jira/accounts','/orchestrator/api/projects/gitlab/accounts'].includes(url.pathname) && !loopback && ctx.webServer.protocol !== 'https:' &&
             req.socket?.remoteAddress !== address) throw new RouteError(403, 'Manage credentials on the host or use HTTPS')
           const project = req.headers['x-orchestrator-project']

@@ -7,7 +7,8 @@ import { usePanel } from './provider.tsx'
 import { settingsRoute } from './route.ts'
 import { Earlier, ThreadLine, automatedRuns } from './rows.tsx'
 import { actorName, localized, readableMarkers, reasonLabel, valueLabel, when } from './text.ts'
-import { ActionLink, ConfirmButton, ExternalLink, Hint, KeyValues, LabelValue, LoadState, MarkdownLite, PageHead, Section, SessionButton,
+import { Markdown } from './markdown-view.tsx'
+import { ActionLink, ConfirmButton, ExternalLink, Hint, KeyValues, LabelValue, LoadState, PageHead, Section, SessionButton,
   StageMark, When } from './widgets.tsx'
 
 type Input = TicketPageView['inputs'][number]
@@ -23,7 +24,7 @@ function InputLine({ input, earlier = [] }: { input: Input; earlier?: { id: stri
       </button></div> : <div className="dt-row-title">{valueLabel(t, 'input', input.kind)}</div>}
       <div className="dt-row-meta">{input.kind === 'trigger' && <span>{valueLabel(t, 'input', input.kind)}</span>}<When
         at={input.at} /></div>
-      {(input.kind === 'text' || input.kind === 'note') && input.text && <div className="dt-row-quote"><MarkdownLite text={input.text} /></div>}
+      {(input.kind === 'text' || input.kind === 'note') && input.text && <Markdown text={readableMarkers(t, input.text)} />}
       {trigger?.handback && <Hint>{t('inputHandedBack', { reason: trigger.handback.reason })}</Hint>}
       <Earlier items={earlier} />
     </div>
@@ -60,6 +61,7 @@ function Assignments({ ticket }: { ticket: TicketPageView }) {
           t('lang')) || t('now') })}</span>
         {item.endedReason && <span>{reasonLabel(t, item.endedReason)}</span>}
       </div>
+      {item.report?.summary && <Markdown text={item.report.summary} ticket={ticket.id} />}
     </div>
     {item.ref && item.ref !== ticket.sessionId && <div className="dt-row-actions"><SessionButton variant="outline"
       sessionId={item.ref} /></div>}
@@ -118,6 +120,7 @@ export function TicketPage({ id }: { id: string }) {
   const undelivered = data.inputs.filter(input => !input.delivered)
   const failedText = /^(?:\w+Error|Error)\b[:：]/.test(data.summary)
   const failed = data.stage === 'person' && data.action === 'failed'
+  const progress = data.assignments.findLast(item => item.report)?.report?.state === 'progress'
   const opening = data.threads.find(thread => thread.url)
   const ended = data.ended && (() => {
     const outcome = valueLabel(t, 'outcome', data.ended.outcome), reason = reasonLabel(t, data.ended.reason), time = when(data.ended.at,
@@ -141,15 +144,17 @@ export function TicketPage({ id }: { id: string }) {
       <LabelValue label={t('ticketUpdatedLabel')} value={when(data.updatedAt, t('lang'))} />
     </div>
     {ended && <Hint>{ended}</Hint>}
-    {data.attention && <div className="dt-banner"><span className="dt-banner-label">{t('attentionPrefix')}</span><MarkdownLite
-      text={data.attention.question} />
+    {data.attention && <div className="dt-banner"><span className="dt-banner-label">{t('attentionPrefix')}</span><Markdown
+      text={readableMarkers(t, data.attention.question)} ticket={data.id} />
       {channel && <div className="dt-banner-actions">
         <ActionLink href={channel.url} icon="message">{t('answerIn', { source: valueLabel(t, 'source', channel.source) })}</ActionLink>
       </div>}</div>}
-    {/* Ordinary progress stays in the Session/Channels; only a report that halted work (blocked/failed) is shown here. */}
-    {data.actions.retry && data.summary && <p className={`dt-banner${failed ? ' dt-danger' : ''}${failedText ? ' dt-mono' : ''}`}>
-      <span className="dt-banner-label">{t(failed ? 'failedPrefix' : 'blockedPrefix')}</span>{data.summary}
-    </p>}
+    {data.summary && (data.actions.retry
+      ? <div className={`dt-banner${failed ? ' dt-danger' : ''}${failedText ? ' dt-mono' : ''}`}>
+        <span className="dt-banner-label">{t(failed ? 'failedPrefix' : 'blockedPrefix')}</span>
+        <Markdown text={data.summary} ticket={data.id} />
+      </div>
+      : !progress && <Section title={t('lang') === 'zh' ? '执行报告' : 'Execution report'}><Markdown text={data.summary} ticket={data.id} /></Section>)}
     {data.deliveryError && <p className="dt-banner dt-danger dt-mono">
       <span className="dt-banner-label">{t('deliveryFailedPrefix')}</span>{data.deliveryError}
     </p>}
@@ -163,6 +168,9 @@ export function TicketPage({ id }: { id: string }) {
         context={thread.context} />)}</ul>
     </Section>}
     <div className="dt-details">
+      {progress && data.summary && !data.actions.retry && <Details icon="message" title={t('lang') === 'zh' ? '执行进度' : 'Progress'}>
+        <Markdown text={data.summary} ticket={data.id} />
+      </Details>}
       {/* A single Assignment adds nothing beyond the status line; list Assignments only once work has been resumed or handed over. */}
       {data.assignments.length > 1 && <Details icon="queue" title={`${t('term.assignment')} · ${data.assignments.length}`} open><Assignments
         ticket={data} /></Details>}

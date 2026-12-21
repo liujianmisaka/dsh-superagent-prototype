@@ -16,6 +16,7 @@ it('requires Harness authentication for panel operations and only exposes a mini
   const access = (method: string, path: string) => policy({ method, url: new URL('http://localhost/orchestrator/api/' + path) })
   expect(access('GET', 'status')).toBe('anonymous')
   expect(access('POST', 'status')).toBe('required')
+  expect(access('POST', 'source-preview')).toBe('required')
   for (const path of ['state', 'settings', 'projects', 'issues', 'status/']) expect(access('GET', path)).toBe('required')
   const request = serve({ health: { runtime: { state: 'paused', detail: 'secret' } }, setupProblem: {
     place: 'deployment', code: 'environmentFailed', detail: 'secret', values: { output: 'secret' } } })
@@ -54,6 +55,12 @@ it('requires native authentication for remote probes and all LAN management oper
   expect(access('status', '192.168.5.82')).toBe('required')
   expect(access('status')).toBe('required')
   for (const path of ['issues', 'state', 'settings', 'projects']) expect(access(path, host)).toBe('required')
+})
+
+it('denies file previews on remote HTTP even with spoofed forwarding headers', async () => {
+  const request = serve({}, '192.168.1.9')
+  expect((await request('POST', 'source-preview', { path: 'file.ts' },
+    { host: '192.168.1.9:3082', 'x-forwarded-for': '192.168.1.9' })).status).toBe(403)
 })
 
 it('accepts only the bound private address, exact port and matching LAN origin', async () => {

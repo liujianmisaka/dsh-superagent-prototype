@@ -351,6 +351,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/stages.ts` | Workflow stage defaults and project revisions |
 | `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
 | `src/app/sessions.ts` | Sessions |
+| `src/app/source-preview.ts` | Bounded source previews scoped to the current checkout and associated execution worktrees |
 | `src/app/delivery.ts` | `AgentDelivery`: delivers a message to a DeepSeek Harness agent once per request id, also across a restored Session |
 | `src/app/retry-health.ts` | `RetryHealth`: which Sessions wait on a model budget retry, for the `models` health entry |
 | `src/app/role-models.ts` | Resolves the Eval and Executor models, and seeds a new Session with its role's model |
@@ -416,7 +417,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/workflow-form.tsx` | Step editor, dependencies, isolated role and module customizations |
 | `src/client/template-library.tsx` | Workflow resource editor, revision browser and simulator |
 | `src/client/workflows.tsx` | Shared task dispatch, workflow editor, plan approval, node progress and history |
-| `src/client/github-markdown.tsx` | GitHub and GitLab issue Markdown, sanitized links, tables and task lists |
+| `src/client/markdown-view.tsx` | Shared report and issue reader, collapsible sections, navigation and line previews |
+| `src/client/code.ts` | Local syntax highlighting and clipboard handling |
 | `src/client/issues.tsx` | Local issue list, editor, dispatch and delivery history |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
@@ -434,7 +436,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/controls.tsx` | Local copies of DeepSeek Harness's controls, which follow its markup, keyboard behaviour and design tokens, since the bundle does not import `@deepseek-ai/dsh-client-ui-primitives`; they read no context |
 | `src/client/widgets.tsx` | The small components the pages share, which read the panel's context: sections, page heads, load states, times, links, confirmed actions, the setup check and Markdown |
 | `src/client/rows.tsx` | The rows the pages share: a Ticket, a Thread and a Decision, a Thread's chip, and the folding of runs of automated messages |
-| `src/client/markdown.ts` | The Markdown subset of reports and questions, and the bare addresses in messages, as blocks and inline parts |
+| `src/client/markdown.ts` | Sanitized GFM, repository references, project file links and plain-text URL previews |
 | `src/client/text.ts` | Copy by key and the wording of domain values, reasons, senders and times |
 | `src/client/marks.ts` | The marks of the states the views classify: a Ticket's or a Thread's stage, a Source's state and a Decision's outcome, each as a dot, an icon, a tone and a label |
 | `src/client/locales.ts` | All copy in both languages, and the glossary of [001 Domain model](001-domain.md) |

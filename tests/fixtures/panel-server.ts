@@ -322,6 +322,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET issues/sync/status': { answer: () => server.issueList?.sync ?? refuse(404, 'Sync not available') },
   'POST issues/sync': { body: true, answer: () => server.issueList?.sync ?? refuse(404, 'Sync not available') },
   'POST issues/:id/sync': { answer: () => server.issue?.sync ?? refuse(404, 'Sync not available') },
+  'POST source-preview': { body: true, answer: ({ body }) => ({ path: body.path, text: 'const value = 1\nreturn value\n', workspace: !!body.ticket }) },
   'GET issues/:id/diff/:ticket/:head': { answer: () => ({ text: '', truncated: false }) },
   'GET issues/:id': { query: ['offset'], answer: () => server.issue ?? refuse(404, 'Issue not found') },
   'POST issues': { body: true, answer: ({ body: { action } }) => {

@@ -1,11 +1,11 @@
-/** Context-aware shared UI widgets: page/section headers, timestamps, Markdown rendering, and confirmation actions. */
+/** Context-aware shared UI widgets: page/section headers, timestamps, plain-text previews, and confirmation actions. */
 import { Fragment, useState, type ReactNode } from 'react'
 import type { SetupProblem } from '../setup.ts'
 import { Button, Icon, InfoTip, Modal, StateDot, type DotState, type IconName } from './controls.tsx'
-import { inlines, linkify, markdownBlocks, type Inline } from './markdown.ts'
+import { linkify, type Inline } from './markdown.ts'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { settingsRoute, type SettingsGroup } from './route.ts'
-import { errorText, fullTime, readableMarkers, setupText, when } from './text.ts'
+import { errorText, fullTime, setupText, when } from './text.ts'
 
 const external = { target: '_blank', rel: 'noopener noreferrer' } as const
 
@@ -43,20 +43,8 @@ export function KeyValues({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 function Inlines({ parts }: { parts: Inline[] }) {
-  return <>{parts.map((part, index) => part.kind === 'bold' ? <strong key={index}>{part.text}</strong>
-    : part.kind === 'code' ? <code key={index} className="dt-code">{part.text}</code>
-    : part.kind === 'link' ? <a key={index} className="dt-inline-link" href={part.url} title={part.url} {...external}>{part.text}</a>
+  return <>{parts.map((part, index) => part.kind === 'link' ? <a key={index} className="dt-inline-link" href={part.url} title={part.url} {...external}>{part.text}</a>
     : <Fragment key={index}>{part.text}</Fragment>)}</>
-}
-/** Renders a safe Markdown subset (headings, lists, paragraphs, bold, inline code, links) without interpreting raw HTML. */
-export function MarkdownLite({ text }: { text: string }) {
-  const { t } = usePanel()
-  return <div className="dt-md">{markdownBlocks(readableMarkers(t, text)).map((block, index) => {
-    if (block.kind !== 'list') return <p key={index} className={block.kind === 'heading' ? 'dt-md-heading' : undefined}><Inlines
-      parts={inlines(block.text)} /></p>
-    const items = block.items.map((item, at) => <li key={at}><Inlines parts={inlines(item)} /></li>)
-    return block.ordered ? <ol key={index}>{items}</ol> : <ul key={index}>{items}</ul>
-  })}</div>
 }
 function MoreToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const { t } = usePanel()

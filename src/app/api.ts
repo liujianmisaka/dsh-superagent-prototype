@@ -20,6 +20,7 @@ import type { SettingsView } from './views/settings.ts'
 import type { SourceStatusView } from './views/sources.ts'
 import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } from './views/threads.ts'
 import type { TicketListView } from './views/tickets.ts'
+import type { PreviewRequest, SourcePreview } from './source-preview.ts'
 
 export const TICKET_FILTERS = ['open', 'person', 'working', 'idle', 'ended'] as const
 export const THREAD_FILTERS = ['subscribed', 'evaluating', 'recent', 'all'] as const
@@ -54,6 +55,7 @@ export interface Api {
   'POST issues/sync': { body: SyncRequest; response: SyncStatus }
   'POST issues/:id/sync': { response: SyncStatus }
   'GET issues/sync/status': { response: SyncStatus }
+  'POST source-preview': { body: PreviewRequest; response: SourcePreview }
   'GET issues/:id/diff/:ticket/:head': { response: Awaited<ReturnType<LocalIssues['diff']>> }
   'GET issues/:id': { query: { offset: number }; response: ReturnType<LocalIssues['detail']> }
   'POST issues': { body: IssueRequest; response: { id: number } }

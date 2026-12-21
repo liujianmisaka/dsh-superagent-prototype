@@ -6,6 +6,7 @@ import { directMode, stageMode } from '../execution-mode.ts'
 import { randomId, usePoll } from './api.ts'
 import { Button, SegmentedControl } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
+import { Markdown } from './markdown-view.tsx'
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
@@ -242,7 +243,10 @@ function Workflow({ issue, selected, select, available, environment, instruction
         {node.error && <p className="dt-error">{node.error}</p>}
         {node.attempts.map((attempt, index) => <div key={attempt.ticket}>
           <Button onClick={() => navigate({ page: 'execution', id: attempt.ticket })}>#{index + 1} · {attempt.ticket} ↗</Button>
-          {attempt.output && <details><summary>{attempt.output.summary}</summary><pre className="dt-event-text">{pretty(attempt.output)}</pre></details>}
+          {attempt.output && <>
+            <Markdown text={attempt.output.summary} ticket={attempt.ticket} />
+            <details><summary>{t('lang') === 'zh' ? '原始输出' : 'Raw output'}</summary><pre className="dt-event-text">{pretty(attempt.output)}</pre></details>
+          </>}
         </div>)}
       </div>)}
       {run.integrated !== run.base && <div><p className="dt-hint">{t('workflow.result')}</p>

@@ -11,8 +11,7 @@ import { ApiError, randomId, usePoll } from './api.ts'
 import { Button, Input } from './controls.tsx'
 import { useAction, usePanel } from './provider.tsx'
 import { DispatchPanel, environmentName } from './workflows.tsx'
-import { MarkdownLite } from './widgets.tsx'
-import { RepositoryMarkdown } from './github-markdown.tsx'
+import { Markdown } from './markdown-view.tsx'
 
 export function IssuesPage({ id, repository, template, jira, gitlab }: { gitlab?: GitlabProject; jira?: JiraProject; template?: string; id?: string; repository?: string }) {
   const { t, navigate } = usePanel()
@@ -265,7 +264,7 @@ function GithubDescription({ issue, repository }: { issue: Issue; repository: st
       </span>
       <span className="dt-hint">{t('lang') === 'zh' ? '更新于 ' : 'Updated '}<time dateTime={issue.updated}>{new Date(issue.updated).toLocaleString()}</time></span>
     </div>
-    <RepositoryMarkdown text={issue.body} url={url} />
+    <Markdown text={issue.body} url={url} />
   </article>
 }
 
@@ -337,7 +336,7 @@ function Detail({ id, repository, changed, template, jira, gitlab }: { gitlab?: 
             {t(state === 'open' ? 'close' : 'issues.reopen')}</Button>
         </div>
         <h2 className="dt-title">#{id} {issue.title}</h2>
-        <MarkdownLite text={issue.body} />
+        <Markdown text={issue.body} issue={issue.id} />
       </>}
       {(tickets.length > 0 || data.pending) && <div className="dt-filters">
         <Button onClick={() => navigate({ page: 'trigger', id: data.thread + ':' + id })}>{t('issues.thread')}</Button>
@@ -349,16 +348,16 @@ function Detail({ id, repository, changed, template, jira, gitlab }: { gitlab?: 
       <div className="dt-filters"><Button variant="outline" onClick={() => navigate({ page: 'execution', id: ticket.id })}>{ticket.title} ↗</Button>
         <span className="dt-hint">{ticket.status}</span></div>
       <div className="dt-mono">{[environmentName(ticket.environment ?? 'isolated', t('lang') === 'zh'), ticket.branch, ticket.directory].filter(Boolean).join(' · ')}</div>
-      {ticket.summary && <MarkdownLite text={ticket.summary} />}
+      {ticket.summary && <Markdown text={ticket.summary} ticket={ticket.id} />}
       {ticket.deliveries.map((item, i) => <details key={item.head + i}><summary className="dt-mono">{item.head}</summary>
-        {ticket.base && <div className="dt-mono">git diff {ticket.base} {item.head}</div>}<MarkdownLite text={item.summary} />
+        {ticket.base && <div className="dt-mono">git diff {ticket.base} {item.head}</div>}<Markdown text={item.summary} ticket={ticket.id} />
         {ticket.base && <Diff id={id} ticket={ticket.id} head={item.head} />}</details>)}
     </section>)}
     <section className="dt-section">
       <Paging offset={offset} move={move} more={data.more} />
       {messages.map(message => <article className="dt-row" key={message.id}><div className="dt-row-main">
         <div className="dt-event-foot"><strong>{message.author}</strong> · {message.kind} · {new Date(message.at).toLocaleString()}</div>
-        <MarkdownLite text={message.text} />
+        <Markdown text={message.text} issue={issue.id} ticket={message.author === 'agent' && tickets.length === 1 ? tickets[0]?.id : undefined} />
       </div></article>)}
     </section>
   </div>

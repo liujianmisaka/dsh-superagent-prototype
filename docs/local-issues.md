@@ -231,6 +231,14 @@ Run `pnpm exec dsh --profile superagent-local --no-open`. Omitting both `multiPr
 4. Review the worker's summary, branch, directory and recorded commit. For code changes the worker must commit before reporting ready. Expand the commit in the panel to view its diff or copy a Git command for the full patch. Analysis tasks may finish with an unchanged HEAD. Review and merge manually. Keep any worktree with unreviewed changes.
 5. Closing an issue blocks new dispatches and preserves comments and pending deliveries. It does not cancel existing tickets. For direct assignment, reopening creates no work until another explicit send. In an approved workflow, reopening allows queued nodes to resume.
 
+### Reading issues and reports
+
+Local descriptions, comments, agent replies, ticket reports, workflow summaries and deliveries use the same GitHub-flavored Markdown reader. **Contents** lists the document headings. Use the arrow beside a heading to fold its section, or jump to a nested heading to reopen its parents. **Reading mode** opens a wider view. Language labels on fenced code blocks enable highlighting for supported languages. **Copy code** copies the text without formatting. Images become links so opening an issue does not load external media.
+
+Link to source with `[implementation](src/app.ts#L12-L18)`, `[test](tests/app.ts:42)`, or an absolute host path such as `[report](D:/dev/My%20App/docs/report.md#L4)`. Open the link to inspect the current file in a read-only viewer. The highlighted lines refer to the file on disk at click time. Use the delivery diff for the recorded revision. Relative paths in a ticket report or delivery start in the execution workspace and fall back to the checkout. Issue descriptions use the checkout. A reply with a single linked ticket can also resolve its workspace. GitHub and GitLab descriptions keep repository links.
+
+File previews require an authenticated session on the host or over HTTPS. The server accepts selected UTF-8 source and document types up to 512 KiB and 12,000 lines inside the current checkout or associated worktree. Hidden paths, links, common secret filenames and binary data are excluded. Use only trusted projects and accounts. Code highlighting falls back to plain text for unknown languages or blocks over 64,000 characters.
+
 ### Execution environment
 
 Choose an environment in **Dispatch task**. The direct dispatch preview shows the choice before sending. Local, GitHub, GitLab and Jira issues in a bound project use the same controls.
