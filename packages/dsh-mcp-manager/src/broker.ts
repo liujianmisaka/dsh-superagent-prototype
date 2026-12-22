@@ -103,6 +103,13 @@ export class Broker extends Catalog {
   instances = new Map<string,Instance>()
   private retiring = new Set<Promise<void>>()
   constructor(file: string, private host?: Context) { super(file) }
+  instance(server:Service,mode:Policy['mode'],target:Target,probe=false) {
+    const {id,owner,config,sealed} = server
+    if (!config) throw Error('原生服务由 Harness 管理')
+    const unlock = sealed && config.transport==='streamable-http'
+      ? ()=>this.vault.open({id,owner,url:config.url},sealed) : undefined
+    return new Instance(server.name,config,mode,target,probe ? undefined : this.host,unlock)
+  }
   workflowTools(project: string) {
     return [...this.services.values()].flatMap(s => {
       const p = s.policy(project)
@@ -165,7 +172,7 @@ export class Broker extends Catalog {
           const {mode} = policy
           const key = JSON.stringify([server.id, mode, mode === 'project' || mode === 'worker' ? job.project : '',
             mode === 'worker' ? [job.ticket,job.cwd] : ''])
-          if (!this.instances.has(key)) this.instances.set(key,new Instance(server.name,server.config,mode,target,this.host))
+          if (!this.instances.has(key)) this.instances.set(key,this.instance(server,mode,target))
           source.instance = this.instances.get(key)
           used.add(key)
         }

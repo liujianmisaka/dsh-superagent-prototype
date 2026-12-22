@@ -20,3 +20,17 @@
 .mc-root [role=status]:empty {display:none}
 .mc-root [role=status] {position:sticky;top:0;background:var(--wb-tint);padding:10px;border-radius:8px}
 @container workbench (max-width:650px){.mc-root article {padding:10px}.mc-root h1 {font-size:20px}.mc-root main {gap:10px}}
+.mc-root .mc-editor {border-color:var(--wb-accent,var(--wb-line))}
+.mc-editor :is(input,select) {width:100%;box-sizing:border-box;min-height:36px}
+.mc-editor label {display:grid;gap:6px;min-width:0;font-size:13px}
+.mc-editor button[aria-pressed=true] {background:var(--wb-active);color:var(--wb-accent,inherit);font-weight:650}
+.mc-editor :is(.mc-auth,.mc-endpoint,.mc-header) {display:grid;align-items:end;gap:10px}
+.mc-editor .mc-endpoint {grid-template-columns:1fr 2fr}
+.mc-editor .mc-auth {grid-template-columns:1fr 1fr 2fr}
+.mc-editor .mc-header {grid-template-columns:1.2fr 1fr 2fr auto;align-items:center}
+.mc-editor .mc-auth small {padding-bottom:8px}
+.mc-editor [role=alert] {color:var(--wb-danger,#db7634)}
+@container workarea (max-width:720px) {
+  .mc-editor .mc-endpoint,.mc-editor .mc-auth {grid-template-columns:1fr}
+  .mc-editor .mc-header {grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid var(--wb-line);padding-top:10px}
+}

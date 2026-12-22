@@ -4,6 +4,7 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { parse as toml } from 'smol-toml'
 import { parse, type ParseError } from 'jsonc-parser'
 import { z } from 'zod'
+import { headerError, publicHeaders } from './headers.ts'
 
 export const serverName = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).refine(s => !s.includes('__'))
 const strings = z.record(z.string().min(1), z.string().max(8192))
@@ -13,7 +14,9 @@ const text = z.string().min(1).max(8192).regex(/^[^\0\r\n]+$/)
 export const connection = z.discriminatedUnion('transport', [
   z.object({ transport: z.literal('stdio'), command: text, args: z.array(text).max(128).default([]),
     cwd: text.optional(), env: strings.default({}) }).strict(),
-  z.object({ transport: z.literal('streamable-http'), url: text, headers: strings.default({}) }).strict(),
+  z.object({ transport: z.literal('streamable-http'), url: text, headers: strings.default({}), http_headers: strings.optional() }).strict()
+    .refine(s=>!s.http_headers || !Object.keys(s.http_headers).some(k=>Object.hasOwn(s.headers,k)))
+    .transform(({http_headers, ...s}) => ({ ...s, headers:{...s.headers,...http_headers} })),
 ]).superRefine((value, ctx) => {
   const invalid = () => ctx.addIssue({ code: 'custom', message: '请检查地址、命令或凭据引用' })
   if (value.transport === 'stdio') {
@@ -24,7 +27,7 @@ export const connection = z.discriminatedUnion('transport', [
     try {
       const url = new URL(value.url)
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
-          Object.values(value.headers).some(v => !envRef.test(v.replace(/^Bearer /,"")))) invalid()
+          value.url.includes('${') || headerError(publicHeaders(value.headers))) invalid()
     } catch { invalid() }
   }
 })
@@ -70,8 +73,11 @@ function normalize(value: unknown): Connection {
     const env = { ...s.env, ...Object.fromEntries((s.env_vars ?? []).map(key => [key,ref(key)])) }
     return connection.parse({ transport:'stdio', command:s.command, args:s.args, cwd:s.cwd, env })
   }
-  const headers = { ...s.headers, ...s.http_headers, ...Object.fromEntries(Object.entries(s.env_http_headers ?? {}).map(([k,v]) => [k,ref(v)])) }
-  if (s.bearer_token_env_var) headers.Authorization = 'Bearer ' + ref(s.bearer_token_env_var)
+  const entries = [...Object.entries(s.headers ?? {}), ...Object.entries(s.http_headers ?? {}),
+    ...Object.entries(s.env_http_headers ?? {}).map(([k,v])=>[k,ref(v)] as const)]
+  if (s.bearer_token_env_var) entries.push(['Authorization','Bearer '+ref(s.bearer_token_env_var)])
+  const headers = Object.fromEntries(entries)
+  if (Object.keys(headers).length!==entries.length) throw Error('请求头名称重复')
   return connection.parse({ transport:'streamable-http', url:s.httpUrl ?? s.serverUrl ?? s.url, headers })
 }
 export interface Candidate { source: string; name: string; config?: Connection; error?: string }

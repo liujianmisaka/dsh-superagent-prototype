@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { registerHttp } from '../packages/dsh-mcp-manager/src/index.ts'
 import { McpClientHost } from '@deepseek-ai/dsh-mcp-client'
 import { McpResourceRuntime } from '@deepseek-ai/dsh-mcp-resources'
-import { mkdtempSync,writeFileSync,mkdirSync,rmSync } from 'node:fs'
+import { mkdtempSync,writeFileSync,mkdirSync,rmSync,readdirSync,readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { scan,expand,connection } from '../packages/dsh-mcp-manager/src/config.ts'
@@ -150,7 +150,7 @@ it('scans fixed global and project locations, redacts credentials and refuses ch
   try {
     broker.registerWorkspace({...target.workspace,root})
     for (const dir of ['.codex','.gemini/antigravity','.cursor','.vscode']) mkdirSync(join(root,dir),{recursive:true})
-    writeFileSync(join(root,'.codex/config.toml'),'[mcp_servers.docs]\nurl="https://example.com/mcp"\nbearer_token_env_var="MCP_KEY"')
+    writeFileSync(join(root,'.codex/config.toml'),'[mcp_servers.docs]\nurl="https://example.com/mcp"\nbearer_token_env_var="MCP_KEY"\nhttp_headers = { X-Project-ID = "demo" }')
     writeFileSync(join(root,'.gemini/antigravity/mcp_config.json'),'{"mcpServers":{"unity":{"command":"unity"}}}')
     writeFileSync(join(root,'.vscode/mcp.json'),'{/*comment*/"servers":{"vscode":{"command":"vscode"},},}')
     writeFileSync(join(root,'.cursor/mcp.json'),'{"mcpServers":{"unsafe":{"url":"https://example.com","headers":{"Authorization":"private-value"}}}}')
@@ -173,7 +173,7 @@ it('scans fixed global and project locations, redacts credentials and refuses ch
     await broker.shutdown()
     const reopened = new Broker(file)
     try {
-      expect([...reopened.services.values()][0]?.config).toMatchObject({headers:{Authorization:'Bearer ${env:MCP_KEY}'}})
+      expect([...reopened.services.values()][0]?.config).toMatchObject({headers:{Authorization:'Bearer ${env:MCP_KEY}','X-Project-ID':'demo'}})
     } finally { await reopened.shutdown() }
   } finally {
     if (!broker.closed) await broker.shutdown()
@@ -267,8 +267,14 @@ it('requires host authentication and same origin, with read-only remote diagnost
   try {
     expect(await request('127.0.0.1','list','http://foreign')).toMatchObject({status:403})
     expect(await request('192.168.1.2','scan')).toMatchObject({status:403})
-    expect(await request('192.168.1.2','list')).toMatchObject({status:200,readOnly:true})
     expect(await request('127.0.0.1','list')).toMatchObject({status:200,services:[]})
+    await control.run({scope:'',revision:broker.revision,action:{op:'http',name:'docs',url:'https://example.org/mcp',
+      headers:[{name:'X-Project-ID',source:'literal',value:'internal'},{name:'Authorization',source:'secret',value:'private'}]}})
+    const remote = await request('192.168.1.2','list')
+    expect(remote).toMatchObject({status:200,readOnly:true})
+    expect(remote.services[0]).not.toHaveProperty('http')
+    expect(remote.services[0]).not.toHaveProperty('configuration')
+    expect(JSON.stringify(remote)).not.toMatch(/internal|private/)
   } finally {await broker.shutdown()}
 })
 it('negotiates Streamable HTTP locally and resolves credential references only at connection time',async()=>{
@@ -325,3 +331,97 @@ it('honors live list changes without granting newly advertised tools',async()=>{
     expect(a.tools()).toEqual([extra])
   } finally {await broker.shutdown()}
 },10000)
+
+it('accepts public HTTP headers but rejects implicit credentials, injection and duplicate names',()=>{
+  const config = {transport:'streamable-http',url:'https://example.org/mcp'}
+  expect(connection.parse({...config,http_headers:{'X-Project-ID':'123'},headers:{'X-Client':'desktop'}}))
+    .toEqual({...config,headers:{'X-Project-ID':'123','X-Client':'desktop'}})
+  for (const headers of [
+    {Authorization:'Bearer private'},{cookie:'foo'},{'x-Api-key':'secret'},{'X-Client':'Basic abc'},
+    {'X-Client':'a\r\nb'},{'X-Client':'${env:INVALID REF}'},{'X-Client':'hi ${env:API_KEY}'},
+    {Host:'other'},{'Content-Length':'0'},{'X ID':'bad'},{'X-Name':'one','x-name':'two'},
+  ]) expect(connection.safeParse({...config,headers}).success).toBe(false)
+  expect(connection.safeParse({...config,headers:{x:'one'},http_headers:{x:'two'}}).success).toBe(false)
+})
+
+it('stores scoped headers without plaintext, probes after restart, rotates and deletes credentials',async()=>{
+  const root = mkdtempSync(join(tmpdir(),'mcp-http-'))
+  const file = join(root,'registry.sqlite')
+  const keys = join(root,'mcp-credentials')
+  const received: Array<Record<string,unknown>> = []
+  const endpoint = createServer(async(req,res)=>{
+    if (req.method!=='POST') {res.writeHead(405).end();return}
+    const chunks:Buffer[]=[]
+    for await (const chunk of req) chunks.push(chunk)
+    const {id,method,params} = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    received.push({...req.headers})
+    if (id===undefined) {res.writeHead(202).end();return}
+    const result = method==='initialize' ? {protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'test',version:'1'}} :
+      {tools:[{name:'docs',inputSchema:{type:'object',properties:{}}}]}
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id,result}))
+  })
+  await new Promise<void>((resolve,reject)=>endpoint.once('error',reject).listen(0,'127.0.0.1',resolve))
+  const address = endpoint.address()
+  if (!address || typeof address==='string') throw Error()
+  const url = 'http://127.0.0.1:'+address.port+'/mcp'
+  let broker = new Broker(file)
+  let control = new Control(broker)
+  const run = (action:unknown,scope='')=>control.run({scope,revision:broker.revision,action})
+  const entry = {op:'http',name:'web',url,headers:[
+    {name:'Authorization',bearer:true,source:'secret',value:'first-token-private'},
+    {name:'X-Api-Key',source:'secret',value:'private-custom-key'},
+    {name:'X-Project-ID',source:'literal',value:'123'},
+    {name:'X-Trace',source:'env',value:'DSH_MCP_TEST_TRACE'},
+  ]}
+  try {
+    const response = await run(entry)
+    expect(JSON.stringify(response)).not.toMatch(/first-token-private|private-custom-key/)
+    const added = control.view('').services[0]!
+    const id = added.id
+    expect(added.policy.enabled).toBe(false)
+    expect(added.http?.headers).toContainEqual({name:'Authorization',bearer:true,source:'keep',value:''})
+    expect(received).toHaveLength(0)
+    await broker.shutdown()
+    for (const path of [file,...readdirSync(keys).map(k=>join(keys,k))])
+      expect(readFileSync(path,'utf8')).not.toMatch(/first-token-private|private-custom-key/)
+    broker = new Broker(file)
+    broker.registerWorkspace(target.workspace)
+    control = new Control(broker)
+    expect(control.view('demo').services[0]!.http).toBeUndefined()
+    vi.stubEnv('DSH_MCP_TEST_TRACE','from-environment')
+    await run({op:'probe',id})
+    expect(received.length).toBeGreaterThanOrEqual(2)
+    for (const request of received) expect(request).toMatchObject({authorization:'Bearer first-token-private','x-api-key':'private-custom-key','x-project-id':'123','x-trace':'from-environment'})
+    const edit = {...entry,id,headers:added.http!.headers}
+    await expect(run(edit,'demo')).rejects.toThrow(/来源范围/)
+    await expect(run({...edit,url:url+'/other'})).rejects.toThrow(/重新填写/)
+    await expect(run({...edit,headers:edit.headers.map(h=>h.bearer?{...h,bearer:false}:h)})).rejects.toThrow(/重新填写/)
+    await expect(run({...edit,headers:[{name:'Authorization',source:'literal',value:'oops'}]})).rejects.toThrow(/敏感/)
+    await run({op:'policy',id,value:{...defaults,enabled:true,tools:{mcp__web__docs:'read'}}})
+    const replacement = {...edit,headers:edit.headers.map(h=>h.bearer?{...h,source:'secret',value:'replacement-token'}:h)}
+    const currentKeys = readdirSync(keys)
+    const failing = vi.spyOn(broker,'save').mockImplementationOnce(()=>{ throw Error('catalog unavailable') })
+    await expect(run(replacement)).rejects.toThrow(/catalog unavailable/)
+    failing.mockRestore()
+    expect(readdirSync(keys)).toEqual(currentKeys)
+    expect(control.view('').services[0]!.policy.enabled).toBe(true)
+    await run(replacement)
+    expect(control.view('').services[0]!.policy).toMatchObject({enabled:false,tools:{mcp__web__docs:'read'}})
+    expect(readdirSync(keys)).toHaveLength(1)
+    received.length=0
+    await run({op:'probe',id})
+    expect(received[0]).toMatchObject({authorization:'Bearer replacement-token','x-api-key':'private-custom-key'})
+    expect(JSON.stringify(control.view(''))).not.toMatch(/first-token-private|replacement-token|private-custom-key|from-environment/)
+    const current = broker.services.get(id)!
+    const other = {id,owner:'demo',url}
+    await expect(broker.vault.open(other,current.sealed!)).rejects.toThrow()
+    await run({op:'delete',id})
+    expect(readdirSync(keys)).toHaveLength(0)
+  } finally {
+    vi.unstubAllEnvs()
+    if (!broker.closed) await broker.shutdown()
+    endpoint.closeAllConnections()
+    await new Promise<void>(resolve=>endpoint.close(()=>resolve()))
+    rmSync(root,{recursive:true,force:true})
+  }
+},30000)

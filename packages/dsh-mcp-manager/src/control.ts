@@ -4,9 +4,16 @@ import { z } from 'zod'
 import { connection, policy, scan, serverName, type Connection } from './config.ts'
 import { Broker } from './broker.ts'
 import { publicName, Service } from './catalog.ts'
-import { Instance, resources } from './instance.ts'
+import { headerError, publicHeaders, type Header } from './headers.ts'
+import { resources } from './instance.ts'
 
+const http = z.strictObject({
+  op:z.literal('http'), id:z.string().uuid().optional(), name:serverName, url:z.string(),
+  headers:z.array(z.strictObject({ name:z.string(),source:z.enum(['literal','env','secret','keep']),
+    value:z.string().max(8192),bearer:z.boolean().optional() })).max(64),
+})
 const action = z.discriminatedUnion('op',[
+  http,
   z.object({op:z.literal('list')}),
   z.object({op:z.literal('scan')}),
   z.object({op:z.literal('import'),hash:z.string()}),
@@ -16,10 +23,10 @@ const action = z.discriminatedUnion('op',[
 ])
 const request = z.object({scope:z.string().max(300),revision:z.string().optional(),action})
 function digest(data: unknown) { return createHash('sha256').update(JSON.stringify(data)).digest('hex') }
-function preview(config: Connection) {
+function preview(config: Connection, secured:Header[]=[]) {
   return config.transport === 'stdio'
     ? { command:config.command,args:config.args,cwd:config.cwd,envKeys:Object.keys(config.env) }
-    : { url:config.url,headerKeys:Object.keys(config.headers) }
+    : { url:config.url,headerKeys:[...Object.keys(config.headers),...secured.map(h=>h.name)] }
 }
 export class Control {
   native?: Context
@@ -38,7 +45,9 @@ export class Control {
       for (const instance of instances) for (const key of instance.tools.keys()) tools.add(key)
       if (s.loader) tools.delete(s.loader.name)
       const sessions = [...broker.bindings.values()].filter(b=>(!scope || b.job.project === scope) && b.sources.get(s.name)?.server === s)
-      return {id:s.id,name:s.name,owner:s.owner,native:!s.config,configuration:s.config && preview(s.config),
+      const http = scope === s.owner && s.config?.transport==='streamable-http' ?
+        {url:s.config.url,headers:[...publicHeaders(s.config.headers),...s.sealed?.fields ?? []]} : undefined
+      return {http,id:s.id,name:s.name,owner:s.owner,native:!s.config,configuration:s.config && preview(s.config,s.sealed?.fields),
         inherited:scope !== s.owner && !s.policies.has(scope), policy, active:s.gate.active, pending:s.pending,
         state:s.config && broker.services.has('native:'+s.name) && broker.services.get('native:'+s.name)?.state !== 'offline'
           ? 'conflict' : instances.length ? instances.map(i=>i.state).join(', ') : s.state,
@@ -48,6 +57,51 @@ export class Control {
         tools:[...tools].sort(), limit:s.limit, instances:instances.length, lazy:!!s.loader }
     })
     return {scope,revision:broker.revision,workspaces:[...broker.workspaces.values()],services,calls:broker.recent(scope)}
+  }
+  private unique(name:string,scope:string) {
+    if ([...this.broker.services.values()].some(s=>s.name===name && (!s.owner || !scope || s.owner===scope)))
+      throw Error('同名服务已存在，请使用唯一名称')
+  }
+  private async saveHttp(a:z.infer<typeof http>,scope:string) {
+    const b = this.broker
+    const previous = a.id ? b.services.get(a.id) : undefined
+    if (a.id && (!previous || previous.owner!==scope || previous.name!==a.name || previous.config?.transport!=='streamable-http'))
+      throw Error('请在服务来源范围编辑 HTTP 服务')
+    const error = headerError(a.headers)
+    if (error) throw Error(error)
+    const headers = Object.fromEntries(a.headers.filter(h=>h.source==='literal' || h.source==='env').map(h=>[h.name,
+      h.source==='env' ? (h.bearer?'Bearer ':'')+'${env:'+h.value+'}' : h.value]))
+    const config = connection.parse({transport:'streamable-http',url:a.url,headers})
+    const dest = {id:previous?.id ?? randomUUID(),owner:scope,url:a.url}
+    const same = previous?.config?.transport==='streamable-http' && previous.config.url===a.url
+    let saved:Header[] = []
+    if (a.headers.some(h=>h.source==='keep')) {
+      if (!same || !previous?.sealed) throw Error('更改服务地址后需要重新填写凭据')
+      saved = await b.vault.open(dest,previous.sealed)
+    }
+    const secrets = a.headers.filter(h=>h.source==='secret' || h.source==='keep').map(h=>{
+      if (h.source==='secret') return h
+      const field = saved.find(f=>f.name===h.name && !!f.bearer===!!h.bearer)
+      if (!field) throw Error('更改请求头后需要重新填写凭据')
+      return field
+    })
+    const box = secrets.length ? await b.vault.seal(dest,secrets) : undefined
+    try {
+      if (previous && (previous.gate.active || previous.pending)) throw Error('服务正在使用中')
+      if (!previous) this.unique(a.name,scope)
+      const server = new Service(dest.id,a.name,scope,config,box)
+      // Credentials can change the account. Never activate a new connection on a prior grant.
+      if (previous && same) {
+        server.offered = previous.offered
+        for (const [owner,p] of previous.policies) server.policies.set(owner,{...p,enabled:false})
+      }
+      b.save(server)
+    } catch (e) {
+      if (box) await b.vault.remove(box)
+      throw e
+    }
+    b.sync()
+    if (previous?.sealed) await b.vault.remove(previous.sealed)
   }
   async run(input: unknown) {
     const {scope,revision,action:a} = request.parse(input)
@@ -63,12 +117,12 @@ export class Control {
       preview:c.config && preview(c.config),hash:digest(c)}))
     this.busy = true
     try {
-      if (a.op === 'add' || a.op === 'import') {
+      if (a.op==='http') await this.saveHttp(a,scope)
+      else if (a.op === 'add' || a.op === 'import') {
         const candidate = a.op === 'add' ? a : scan(project?.root).find(c=>digest(c) === a.hash)
         if (!candidate?.config) throw Error('源配置已变化，请重新扫描')
         const {name,config} = candidate
-        if ([...b.services.values()].some(s=>s.name===name && (!s.owner || !scope || s.owner===scope)))
-          throw Error('同名服务已存在，请使用唯一名称')
+        this.unique(name,scope)
         b.save(new Service(randomUUID(),name,scope,config))
       } else {
         const s = b.services.get(a.id)
@@ -76,6 +130,8 @@ export class Control {
         if (a.op === 'delete') {
           if (!s.config || scope !== s.owner) throw Error('请在来源范围管理服务')
           b.remove(s)
+          b.sync()
+          if (s.sealed) await b.vault.remove(s.sealed)
         } else if (a.op === 'inherit') {
           if (!scope || s.owner) throw Error('无法继承')
           s.policies.delete(scope)
@@ -106,11 +162,12 @@ export class Control {
           const workspace = project ?? {id:'preview',title:'preview',root:process.cwd()}
           if (s.config) {
             const mode = s.policy(scope).mode
-            const probe = new Instance(s.name,s.config,mode,{workspace,cwd:workspace.root,ticket:'preview'})
+            const probe = b.instance(s,mode,{workspace,cwd:workspace.root,ticket:'preview'},true)
             try {
               await probe.ready
               s.state = probe.state === 'connected' ? 'tested' : 'failed'
-              if (s.state === 'failed') throw Error('连接失败，请检查命令、工作目录、地址和环境变量')
+              if (s.state === 'failed') throw Error(s.config.transport==='streamable-http' ?
+                '连接失败，请核对服务地址、令牌、请求头和 Harness 环境变量' : '连接失败，请检查命令、工作目录和环境变量')
               s.offered = new Set(probe.tools.keys())
             } finally { await probe.dispose() }
           } else {

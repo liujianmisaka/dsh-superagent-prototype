@@ -39,7 +39,7 @@ export function registerHttp(ctx: Context, control: Control) {
       if (!local) {
         if (data?.action?.op !== 'list') return send(403,{error:'请在运行 Harness 的主机上管理 MCP'})
         const view = control.view(String(data.scope))
-        return send(200,{...view,readOnly:true,services:view.services.map(s=>({...s,configuration:undefined}))})
+        return send(200,{...view,readOnly:true,services:view.services.map(s=>({...s,configuration:undefined,http:undefined}))})
       }
       send(200,await control.run(data))
     } catch (error) {

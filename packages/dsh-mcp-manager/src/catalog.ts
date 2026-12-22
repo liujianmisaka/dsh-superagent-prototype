@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-mcp-manager'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defaults, serverName, type Connection, type Policy } from './config.ts'
+import { Vault, type Sealed } from './vault.ts'
 import { resources, Gate } from './instance.ts'
 
 export function publicName(server: string, raw: string) {
@@ -30,7 +31,7 @@ export class Service {
   get pending() {
     return this.gate.pending + [...this.projectGates.values()].reduce((n,g)=>n+g.pending,0)
   }
-  constructor(readonly id: string, readonly name: string, readonly owner: string, readonly config?: Connection) {}
+  constructor(readonly id: string, readonly name: string, readonly owner: string, readonly config?: Connection, readonly sealed?: Sealed) {}
   policy(scope: string): Policy {
     return this.policies.get(scope) ?? this.policies.get(this.owner) ?? { ...defaults, mode:this.config ? 'worker' : 'shared' }
   }
@@ -50,15 +51,17 @@ export interface RecordEntry {
 }
 export class Catalog {
   readonly services = new Map<string,Service>()
+  readonly vault: Vault
   private db: DatabaseSync
   revision = randomUUID()
   closed = false
   constructor(file: string) {
+    this.vault = new Vault(file)
     this.db = new DatabaseSync(file)
     this.db.exec('CREATE TABLE IF NOT EXISTS servers(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, workspace TEXT, data TEXT NOT NULL)')
     for (const row of this.db.prepare('SELECT * FROM servers').all()) {
-      const {name,owner,config,policies,offered,raw} = JSON.parse(String(row.data))
-      const server = new Service(String(row.id),name,owner,config)
+      const {name,owner,config,sealed,policies,offered,raw} = JSON.parse(String(row.data))
+      const server = new Service(String(row.id),name,owner,config,sealed)
       server.policies = new Map(policies)
       server.offered = new Set(offered)
       server.raw = new Map(raw)
@@ -66,9 +69,9 @@ export class Catalog {
     }
   }
   save(s: Service) {
-    const {name,owner,config,policies,offered,raw} = s
+    const {name,owner,config,sealed,policies,offered,raw} = s
     this.db.prepare('INSERT OR REPLACE INTO servers VALUES (?,?)').run(s.id,JSON.stringify({
-      name,owner,config,policies:[...policies],offered:[...offered],raw:[...raw],
+      name,owner,config,sealed,policies:[...policies],offered:[...offered],raw:[...raw],
     }))
     this.services.set(s.id,s)
     this.revision = randomUUID()
